@@ -1,0 +1,9 @@
+/target
+*.stl
+*.3mf
+*.png
+!assets/*.png
+*.svg
+.scad-mcp-cache.json
+scripts/__pycache__/
+*.pyc
