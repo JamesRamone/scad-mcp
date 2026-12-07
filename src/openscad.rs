@@ -1273,6 +1273,25 @@ pub fn parse_openscad_stderr_with_user(
         }
     };
 
+    // Count unescaped `"` characters on a line to track multi-line quoted assertion strings.
+    let has_odd_unescaped_quotes = |s: &str| -> bool {
+        let mut odd = false;
+        let mut escaped = false;
+        for b in s.bytes() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                odd = !odd;
+            }
+        }
+        odd
+    };
+
+    let mut in_multiline_error = false;
     for raw_line in stderr.lines() {
         let line = raw_line.trim();
         if in_multiline_echo {
@@ -1285,6 +1304,7 @@ pub fn parse_openscad_stderr_with_user(
             continue;
         }
         if let Some((part_name, color)) = parse_part_echo_line(line) {
+            in_multiline_error = false;
             if seen_parts.insert(part_name.clone()) {
                 parts_discovered.push(part_name.clone());
             }
@@ -1295,6 +1315,7 @@ pub fn parse_openscad_stderr_with_user(
         }
         // Skip user ECHO: lines (including multi-line echo strings) before matching diagnostics
         if line.starts_with("ECHO:") {
+            in_multiline_error = false;
             if has_unclosed_echo_quote(line) {
                 in_multiline_echo = true;
             }
@@ -1304,14 +1325,42 @@ pub fn parse_openscad_stderr_with_user(
         let cleaned = scrub_wrapper_paths(line, temp_dir, user_path, is_inline);
 
         if cleaned.starts_with("ERROR:") || cleaned.contains("ERROR: Assertion") {
+            in_multiline_error = has_odd_unescaped_quotes(&cleaned);
             errors.push(cleaned);
         } else if cleaned.starts_with("WARNING:") {
+            in_multiline_error = false;
             warnings.push(cleaned);
-        } else if cleaned.starts_with("TRACE:")
-            && (!errors.is_empty() || warnings.iter().any(|w| is_fatal_openscad_warning(w)))
-            && traces.len() < MAX_TRACE_LINES
-        {
-            traces.push(cleaned);
+        } else if cleaned.starts_with("TRACE:") {
+            in_multiline_error = false;
+            let is_internal_frame = cleaned.contains("in file <prelude>");
+            if !is_internal_frame
+                && (!errors.is_empty() || warnings.iter().any(|w| is_fatal_openscad_warning(w)))
+                && traces.len() < MAX_TRACE_LINES
+            {
+                traces.push(cleaned);
+            }
+        } else if in_multiline_error {
+            if let Some(last_err) = errors.last_mut() {
+                if last_err.len() < 240 {
+                    if !last_err.ends_with('"') && !last_err.ends_with(' ') {
+                        last_err.push(' ');
+                    }
+                    let remaining = 240usize.saturating_sub(last_err.len());
+                    if cleaned.len() <= remaining {
+                        last_err.push_str(&cleaned);
+                    } else {
+                        let mut end = remaining;
+                        while end > 0 && !cleaned.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        last_err.push_str(&cleaned[..end]);
+                        last_err.push_str("...");
+                    }
+                }
+            }
+            if has_odd_unescaped_quotes(&cleaned) {
+                in_multiline_error = false;
+            }
         }
     }
 
@@ -1456,6 +1505,25 @@ TRACE: call of 'outer()' in file ../scad_mcp_test_dir/driver.scad, line 3
         assert_eq!(parsed.traces.len(), 2);
         assert!(parsed.traces[0].contains("<inline>"));
         assert!(parsed.traces[1].contains("<driver>"));
+
+        // Multi-line BOSL2-style assertion message (with escaped quote) is joined onto one line
+        // and <prelude> frames are filtered
+        let multi = "\
+ERROR: Assertion '(is_undef(rounding) || is_undef(chamfer))' failed: \"
+Cannot specify both \\\"rounding\\\" and chamfer\" in file shapes3d.scad, line 896
+TRACE: called by 'cuboid' in file model.scad, line 10
+TRACE: called by 'children' in file scad_mcp_prelude.scad, line 3
+TRACE: call of 'part(name = \"base\")' in file scad_mcp_part_override.scad, line 1
+";
+        let parsed_multi = parse_openscad_stderr(multi, Path::new("/tmp/scad_mcp_test_dir"), true);
+        assert_eq!(parsed_multi.errors.len(), 1);
+        assert!(
+            parsed_multi.errors[0].contains("Cannot specify both \\\"rounding\\\" and chamfer"),
+            "multiline assertion truncated: {}",
+            parsed_multi.errors[0]
+        );
+        assert_eq!(parsed_multi.traces.len(), 1);
+        assert!(parsed_multi.traces[0].contains("<inline>, line 10"));
     }
 
     #[test]

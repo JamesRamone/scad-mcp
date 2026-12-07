@@ -1160,16 +1160,48 @@ impl MotionSweepReport {
                 self.part, self.steps
             );
         }
+        let frac = if self.steps > 0 {
+            self.worst_step as f64 / self.steps as f64
+        } else {
+            1.0
+        };
+        let mut pose_parts = Vec::new();
+        if has_t {
+            pose_parts.push(format!(
+                "pos={}",
+                fmt_vec3_compact([
+                    self.translate[0] * frac,
+                    self.translate[1] * frac,
+                    self.translate[2] * frac,
+                ])
+            ));
+        }
+        if has_r {
+            pose_parts.push(format!(
+                "rot={}",
+                fmt_vec3_compact([
+                    self.rotate_deg[0] * frac,
+                    self.rotate_deg[1] * frac,
+                    self.rotate_deg[2] * frac,
+                ])
+            ));
+        }
+        let pose_str = if !pose_parts.is_empty() && self.steps > 1 && self.worst_step < self.steps {
+            format!(" @ {}", pose_parts.join(" "))
+        } else {
+            String::new()
+        };
+
         if self.collision {
             let contained = if self.contained { " (contained)" } else { "" };
             format!(
-                "MOTION: {} {motion_desc} ({} {step_noun}) -> collision=1{contained} vs {} at step {}/{}",
+                "MOTION: {} {motion_desc} ({} {step_noun}) -> collision=1{contained} vs {} at step {}/{}{pose_str}",
                 self.part, self.steps, self.worst_other, self.worst_step, self.steps
             )
         } else {
             let contact = if self.contact { ", contact" } else { "" };
             format!(
-                "MOTION: {} {motion_desc} ({} {step_noun}) -> min_clearance={:.2} mm{contact} vs {} (step {}/{}, collision=0)",
+                "MOTION: {} {motion_desc} ({} {step_noun}) -> min_clearance={:.2} mm{contact} vs {} (step {}/{}{pose_str}, collision=0)",
                 self.part, self.steps, self.min_clearance, self.worst_other, self.worst_step, self.steps
             )
         }

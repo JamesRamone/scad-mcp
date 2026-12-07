@@ -353,64 +353,60 @@ pub fn slice_single_mesh(name: &str, mesh: &Mesh, axis: SectionAxis, offset: f64
     };
 
     let mut segments: Vec<([f64; 2], [f64; 2])> = Vec::new();
-
-    let lo_bound = effective_offset - 1e-7;
-    let hi_bound = effective_offset + 1e-7;
+    // Right-handed (u, v, a) axes: Z -> (X, Y, Z) [+1], X -> (Y, Z, X) [+1];
+    // Y -> (X, Z, Y) is left-handed [-1], so flip topological segment direction.
+    let flip_dir = matches!(axis, SectionAxis::Y);
 
     for tri in &mesh.triangles {
         if tri.area == 0.0 {
             continue;
         }
-        let a0 = tri.v[0][a_idx];
-        let a1 = tri.v[1][a_idx];
-        let a2 = tri.v[2][a_idx];
-        if (a0 < lo_bound && a1 < lo_bound && a2 < lo_bound)
-            || (a0 > hi_bound && a1 > hi_bound && a2 > hi_bound)
-        {
-            continue;
-        }
-        let mut d = [0.0f64; 3];
-        for i in 0..3 {
-            let raw = tri.v[i][a_idx] - effective_offset;
-            // Perturb exact vertex hits consistently by +1e-6 mm to avoid double-counting
-            d[i] = if raw.abs() < 1e-7 { 1e-6 } else { raw };
-        }
-        let pos = d.iter().filter(|&&x| x > 0.0).count();
-        if pos == 0 || pos == 3 {
+        // Exact symbolic half-space classification (`raw >= 0.0` vs `raw < 0.0`):
+        // avoids arbitrary vertex perturbation and guarantees closed, consistently
+        // oriented loops on every watertight mesh, even on symmetry planes (e.g. Y=0).
+        let raw = [
+            tri.v[0][a_idx] - effective_offset,
+            tri.v[1][a_idx] - effective_offset,
+            tri.v[2][a_idx] - effective_offset,
+        ];
+        let pos = [raw[0] >= 0.0, raw[1] >= 0.0, raw[2] >= 0.0];
+        let pos_count = usize::from(pos[0]) + usize::from(pos[1]) + usize::from(pos[2]);
+        if pos_count == 0 || pos_count == 3 {
             continue;
         }
 
-        let mut pts = [[0.0f64; 2]; 2];
-        let mut count = 0usize;
+        let mut p_enter = None; // false -> true crossing
+        let mut p_exit = None; // true -> false crossing
         for (i, j) in [(0, 1), (1, 2), (2, 0)] {
-            if (d[i] < 0.0 && d[j] > 0.0) || (d[i] > 0.0 && d[j] < 0.0) {
-                let t = d[i] / (d[i] - d[j]);
-                let u = tri.v[i][u_idx] + t * (tri.v[j][u_idx] - tri.v[i][u_idx]);
-                let v = tri.v[i][v_idx] + t * (tri.v[j][v_idx] - tri.v[i][v_idx]);
-                if count < 2 {
-                    pts[count] = [u, v];
-                    count += 1;
+            if pos[i] != pos[j] {
+                // Canonical edge order (neg -> pos) so adjacent triangles compute
+                // bit-identical intersection coordinates on shared edges.
+                let (ni, pi) = if !pos[i] { (i, j) } else { (j, i) };
+                let denom = raw[ni] - raw[pi];
+                let t = if denom.abs() > 0.0 {
+                    (raw[ni] / denom).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let u = tri.v[ni][u_idx] + t * (tri.v[pi][u_idx] - tri.v[ni][u_idx]);
+                let v = tri.v[ni][v_idx] + t * (tri.v[pi][v_idx] - tri.v[ni][v_idx]);
+                if !pos[i] {
+                    p_enter = Some([u, v]);
+                } else {
+                    p_exit = Some([u, v]);
                 }
             }
         }
-        if count != 2 {
+        let (Some(pe), Some(px)) = (p_enter, p_exit) else {
             continue;
-        }
+        };
 
-        let mut p1 = pts[0];
-        let mut p2 = pts[1];
+        // For right-handed (u, v, a), (exit -> enter) puts solid interior on LEFT (CCW outer).
+        let (p1, p2) = if flip_dir { (pe, px) } else { (px, pe) };
         let du = p2[0] - p1[0];
         let dv = p2[1] - p1[1];
         if du * du + dv * dv < 1e-20 {
             continue;
-        }
-
-        // Orient segment so solid interior is on the LEFT (CCW outer, CW hole):
-        // outward normal (nu, nv) must lie to the RIGHT of (du, dv) -> dv * nu - du * nv > 0
-        let nu = tri.normal[u_idx];
-        let nv = tri.normal[v_idx];
-        if dv * nu - du * nv < 0.0 {
-            std::mem::swap(&mut p1, &mut p2);
         }
         segments.push((p1, p2));
     }
@@ -1230,5 +1226,44 @@ mod tests {
         // C15: Extreme coordinate segments (> i64::MAX / 1e4) must not panic on bucket neighbor scan
         let chains = chain_segments(&[([1e18, 0.0], [1e18 + 1e12, 0.0])]);
         assert_eq!(chains.len(), 1);
+    }
+
+    #[test]
+    fn symmetry_plane_cylinder_slice_produces_closed_contour() {
+        // Watertight Z-axis cylinder with even segment count so vertices lie directly on Y=0
+        let n = 48usize;
+        let r = 10.0f64;
+        let h = 20.0f32;
+        let mut tris = Vec::with_capacity(n * 4);
+        let bot_c = [0.0f32, 0.0, 0.0];
+        let top_c = [0.0f32, 0.0, h];
+        for i in 0..n {
+            let a0 = (i as f64) * std::f64::consts::TAU / (n as f64);
+            let a1 = ((i + 1) % n) as f64 * std::f64::consts::TAU / (n as f64);
+            let b0 = [(r * a0.cos()) as f32, (r * a0.sin()) as f32, 0.0];
+            let b1 = [(r * a1.cos()) as f32, (r * a1.sin()) as f32, 0.0];
+            let t0 = [b0[0], b0[1], h];
+            let t1 = [b1[0], b1[1], h];
+            // Side quad (outward CCW)
+            tris.push([b0, b1, t1]);
+            tris.push([b0, t1, t0]);
+            // Bottom cap (downward) and top cap (upward)
+            tris.push([b1, b0, bot_c]);
+            tris.push([t0, t1, top_c]);
+        }
+        let cyl = build_mesh_from_f32_triangles(&tris);
+        assert!(cyl.topology.watertight);
+
+        let res = slice_parts(&[("cyl".into(), cyl)], SectionAxis::Y, 0.0);
+        assert!(!res.empty);
+        assert_eq!(res.total_open_chains, 0);
+        assert_eq!(res.total_outer, 1);
+        assert_eq!(res.total_holes, 0);
+        // Cross-section through cylinder axis is a 2*r x h rectangle = 400 mm^2
+        assert!(
+            (res.total_area - 400.0).abs() < 1e-2,
+            "expected area ~400.0, got {}",
+            res.total_area
+        );
     }
 }

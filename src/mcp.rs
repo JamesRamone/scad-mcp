@@ -235,6 +235,38 @@ impl CompiledResult {
     }
 }
 
+fn strip_diag_prefix<'a>(msg: &'a str, prefix: &str) -> &'a str {
+    msg.strip_prefix(prefix).map(str::trim_start).unwrap_or(msg)
+}
+
+fn format_render_badge(
+    eval_opts: &EvalOptions,
+    motion_badge: Option<&str>,
+) -> Option<String> {
+    let mut tags = Vec::new();
+    match eval_opts.view {
+        ViewMode::Exploded => tags.push("EXPLODED".to_string()),
+        ViewMode::Xray => tags.push("XRAY".to_string()),
+        ViewMode::Quad | ViewMode::Bottom => {}
+    }
+    if let Some(cut) = eval_opts.cut {
+        let ax = match cut.axis {
+            0 => "X",
+            1 => "Y",
+            _ => "Z",
+        };
+        tags.push(format!("CUT {ax}={:.1}", cut.offset));
+    }
+    if let Some(mb) = motion_badge {
+        tags.push(mb.to_string());
+    }
+    if tags.is_empty() {
+        None
+    } else {
+        Some(tags.join(" | "))
+    }
+}
+
 impl Engine {
     pub fn new() -> Self {
         Self {
@@ -316,8 +348,15 @@ impl Engine {
                 "STATUS: FAIL | no geometry produced | {}ms",
                 compiled.elapsed_ms
             )];
+            let has_non_empty_err = compiled
+                .errors
+                .iter()
+                .any(|e| !e.contains("Current top level object is empty"));
             for err in &compiled.errors {
-                lines.push(format!("ERROR:  {err}"));
+                if has_non_empty_err && err.contains("Current top level object is empty") {
+                    continue;
+                }
+                lines.push(format!("ERROR:  {}", strip_diag_prefix(err, "ERROR:")));
             }
             if compiled.errors.is_empty() {
                 lines.push("ERROR:  OpenSCAD produced empty STL output".to_string());
@@ -326,7 +365,7 @@ impl Engine {
                 lines.push(trace.clone());
             }
             for warn in compiled.warnings.iter().take(5) {
-                lines.push(format!("WARN:   {warn}"));
+                lines.push(format!("WARN:   {}", strip_diag_prefix(warn, "WARNING:")));
             }
             if compiled.warnings.len() > 5 {
                 lines.push(format!(
@@ -357,11 +396,17 @@ impl Engine {
             .as_ref()
             .map(|spec| analyze_motion_sweep_with_bvhs(&compiled.parts, prebuilt_bvhs, spec));
         let mut motion_line: Option<String> = None;
+        let mut motion_badge: Option<String> = None;
         let mut render_parts_owned: Option<Vec<(String, Mesh)>> = None;
 
         match motion_res {
             Some(Ok(rep)) => {
                 motion_line = Some(rep.format_summary());
+                motion_badge = Some(if rep.collision {
+                    format!("MOVE {}/{} HIT", rep.worst_step, rep.steps)
+                } else {
+                    format!("MOVE {}/{} OK", rep.steps, rep.steps)
+                });
                 let mut posed = compiled.parts.clone();
                 if let Some((_, m)) = posed.iter_mut().find(|(n, _)| n == &rep.part) {
                     *m = rep.transformed_part_mesh;
@@ -538,6 +583,7 @@ impl Engine {
                 view: eval_opts.view,
                 cut: eval_opts.cut,
                 part_colors: compiled.part_colors.clone(),
+                badge: format_render_badge(eval_opts, motion_badge.as_deref()),
             };
             render_quad_png_with_options(parts_for_render, &render_opts).ok()
         } else {
@@ -570,6 +616,7 @@ impl Engine {
             let dv = diff
                 .as_ref()
                 .and_then(|d| d.d_vol)
+                .filter(|v| v.abs() >= 0.05)
                 .map(|v| format!(", Δvol={v:+.1} mm³"))
                 .unwrap_or_default();
             format!("vol={vol:.1} mm³{dv}")
@@ -621,7 +668,7 @@ impl Engine {
             .map(String::as_str)
             .collect();
         for warn in all_warnings.iter().take(4) {
-            lines.push(format!("WARN:   {warn}"));
+            lines.push(format!("WARN:   {}", strip_diag_prefix(warn, "WARNING:")));
         }
         if all_warnings.len() > 4 {
             lines.push(format!(
@@ -630,7 +677,7 @@ impl Engine {
             ));
         }
         for err in &validation.fail_reasons {
-            lines.push(format!("ERROR:  {err}"));
+            lines.push(format!("ERROR:  {}", strip_diag_prefix(err, "ERROR:")));
         }
         if compiled.has_errors()
             || (strict

@@ -138,6 +138,18 @@ pub struct RenderOptions {
     pub view: ViewMode,
     pub cut: Option<CutPlane>,
     pub part_colors: HashMap<String, [u8; 3]>,
+    pub badge: Option<String>,
+}
+
+fn bboxes_overlap(a: &BBox, b: &BBox) -> bool {
+    a.is_valid()
+        && b.is_valid()
+        && a.min[0] < b.max[0]
+        && a.max[0] > b.min[0]
+        && a.min[1] < b.max[1]
+        && a.max[1] > b.min[1]
+        && a.min[2] < b.max[2]
+        && a.max[2] > b.min[2]
 }
 
 fn explode_parts(parts: &[(String, Mesh)]) -> Vec<(String, Mesh)> {
@@ -152,7 +164,7 @@ fn explode_parts(parts: &[(String, Mesh)]) -> Vec<(String, Mesh)> {
     }
     let asm_center = asm_bbox.center();
     let diag = norm(asm_bbox.size()).max(10.0);
-    parts
+    let radial: Vec<(String, Mesh)> = parts
         .iter()
         .enumerate()
         .map(|(i, (name, m))| {
@@ -162,13 +174,68 @@ fn explode_parts(parts: &[(String, Mesh)]) -> Vec<(String, Mesh)> {
             let dir = sub(m.bbox.center(), asm_center);
             let d = norm(dir);
             let shift = if d > 1e-3 {
-                add(scale(dir, 0.75), scale(normalize(dir), 0.20 * diag))
+                add(scale(dir, 0.55), scale(normalize(dir), 0.14 * diag))
             } else {
-                [0.0, 0.0, (i as f64) * 0.25 * diag]
+                [0.0, 0.0, (i as f64) * 0.18 * diag]
             };
             (
                 name.clone(),
                 transform_mesh(m, shift, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+            )
+        })
+        .collect();
+
+    // If any exploded parts still overlap (e.g. concentric/nested PCB inside enclosure),
+    // fall back to a clean Z-ordered vertical stack with uniform spacing.
+    let mut any_overlap = false;
+    'outer: for i in 0..radial.len() {
+        for j in (i + 1)..radial.len() {
+            if bboxes_overlap(&radial[i].1.bbox, &radial[j].1.bbox) {
+                any_overlap = true;
+                break 'outer;
+            }
+        }
+    }
+    if !any_overlap {
+        return radial;
+    }
+
+    let mut order: Vec<usize> = (0..parts.len()).collect();
+    order.sort_by(|&a, &b| {
+        let za = parts[a].1.bbox.min[2];
+        let zb = parts[b].1.bbox.min[2];
+        za.total_cmp(&zb)
+            .then_with(|| parts[a].1.bbox.center()[2].total_cmp(&parts[b].1.bbox.center()[2]))
+    });
+    let total_h: f64 = parts
+        .iter()
+        .filter(|(_, m)| m.bbox.is_valid())
+        .map(|(_, m)| (m.bbox.max[2] - m.bbox.min[2]).max(1.0))
+        .sum();
+    let avg_h = total_h / (parts.len().max(1) as f64);
+    let gap = (0.35 * avg_h).clamp(4.0, 14.0);
+
+    let mut z_shifts = vec![0.0f64; parts.len()];
+    let mut cursor_z = parts[order[0]].1.bbox.min[2];
+    for &idx in &order {
+        let m = &parts[idx].1;
+        if !m.bbox.is_valid() {
+            continue;
+        }
+        z_shifts[idx] = cursor_z - m.bbox.min[2];
+        cursor_z += (m.bbox.max[2] - m.bbox.min[2]).max(1.0) + gap;
+    }
+
+    parts
+        .iter()
+        .enumerate()
+        .map(|(idx, (name, m))| {
+            if !m.bbox.is_valid() {
+                return (name.clone(), m.clone());
+            }
+            (
+                name.clone(),
+                transform_mesh(m, [0.0, 0.0, z_shifts[idx]], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
             )
         })
         .collect()
@@ -346,6 +413,8 @@ pub fn render_quad_png_with_options(
     ];
 
     let xray = opts.view == ViewMode::Xray;
+    let is_cutaway = opts.cut.is_some();
+    let badge_ref = opts.badge.as_deref();
     let pane_bytes = PANE_W * PANE_H * 3;
     let pane_bufs: Vec<Vec<u8>> = std::thread::scope(|scope| {
         let mut handles = Vec::with_capacity(cameras.len());
@@ -373,6 +442,8 @@ pub fn render_quad_png_with_options(
                     cam,
                     cam_idx == 0,
                     cam_idx == 3,
+                    is_cutaway,
+                    if cam_idx == 3 { badge_ref } else { None },
                 );
                 pane_rgb
             }));
@@ -430,6 +501,7 @@ fn shade_pixel_layer(
     view_f: [f32; 3],
     base_depth_tol: f32,
     is_interior: bool,
+    is_cutaway: bool,
 ) -> [f32; 3] {
     let idx = y * PANE_W + x;
     let p = gbuf[idx];
@@ -443,12 +515,28 @@ fn shade_pixel_layer(
     let light = (0.30 + 0.58 * ndl_key + 0.18 * ndl_fill).min(1.08);
 
     let mut rgb = if p.is_backface {
-        let factor = 0.45 + 0.55 * light;
-        [
-            BACKFACE_TINT[0] * factor,
-            BACKFACE_TINT[1] * factor,
-            BACKFACE_TINT[2] * factor,
-        ]
+        if is_cutaway {
+            // In cutaway mode, interior backfaces are expected: shade with a darkened,
+            // subtly hatched version of the part's own color so multi-part cutaways stay clear.
+            let base = colors
+                .get(p.part_id as usize)
+                .copied()
+                .unwrap_or_else(|| part_color(p.part_id as usize));
+            let hatch = if (x + y) % 6 < 2 { 0.78 } else { 0.94 };
+            let factor = (0.48 + 0.24 * light) * hatch;
+            [
+                base[0] as f32 * factor,
+                base[1] as f32 * factor,
+                base[2] as f32 * factor,
+            ]
+        } else {
+            let factor = 0.45 + 0.55 * light;
+            [
+                BACKFACE_TINT[0] * factor,
+                BACKFACE_TINT[1] * factor,
+                BACKFACE_TINT[2] * factor,
+            ]
+        }
     } else {
         let base = colors
             .get(p.part_id as usize)
@@ -541,7 +629,10 @@ fn render_pane(
     cam: &Camera,
     show_scale_bar: bool,
     show_bbox_readout: bool,
+    is_cutaway: bool,
+    badge: Option<&str>,
 ) {
+    let xray = gbuf2.is_some();
     if bbox.is_valid() {
         let center = bbox.center();
         let corners = [
@@ -612,6 +703,9 @@ fn render_pane(
                     let sy = [p0[1], p1[1], p2[1]];
                     let sz = [p0[2], p1[2], p2[2]];
                     let is_backface = dot(tri.normal, cam.view_dir) < -1e-5;
+                    if xray && is_backface {
+                        continue;
+                    }
                     let n = [
                         tri.normal[0] as f32,
                         tri.normal[1] as f32,
@@ -646,6 +740,9 @@ fn render_pane(
                         sz[i] = d;
                     }
                     let is_backface = dot(tri.normal, cam.view_dir) < -1e-5;
+                    if xray && is_backface {
+                        continue;
+                    }
                     let n = [
                         tri.normal[0] as f32,
                         tri.normal[1] as f32,
@@ -704,6 +801,7 @@ fn render_pane(
                     view_f,
                     base_depth_tol,
                     is_interior,
+                    is_cutaway,
                 );
 
                 let rgb = if let Some(ref g2) = gbuf2 {
@@ -719,22 +817,23 @@ fn render_pane(
                             view_f,
                             base_depth_tol,
                             is_interior,
+                            is_cutaway,
                         );
-                        let back = [
-                            rgb1[0] * 0.65 + bg_f[0] * 0.35,
-                            rgb1[1] * 0.65 + bg_f[1] * 0.35,
-                            rgb1[2] * 0.65 + bg_f[2] * 0.35,
-                        ];
+                        let (w0, w1) = if p1.part_id != p.part_id {
+                            (0.32, 0.68)
+                        } else {
+                            (0.45, 0.55)
+                        };
                         [
-                            rgb0[0] * 0.45 + back[0] * 0.55,
-                            rgb0[1] * 0.45 + back[1] * 0.55,
-                            rgb0[2] * 0.45 + back[2] * 0.55,
+                            rgb0[0] * w0 + rgb1[0] * w1,
+                            rgb0[1] * w0 + rgb1[1] * w1,
+                            rgb0[2] * w0 + rgb1[2] * w1,
                         ]
                     } else {
                         [
-                            rgb0[0] * 0.55 + bg_f[0] * 0.45,
-                            rgb0[1] * 0.55 + bg_f[1] * 0.45,
-                            rgb0[2] * 0.55 + bg_f[2] * 0.45,
+                            rgb0[0] * 0.50 + bg_f[0] * 0.50,
+                            rgb0[1] * 0.50 + bg_f[1] * 0.50,
+                            rgb0[2] * 0.50 + bg_f[2] * 0.50,
                         ]
                     }
                 } else {
@@ -778,6 +877,55 @@ fn render_pane(
             let tx = PANE_W as i32 - (readout.len() as i32 * 6) - 12;
             let ty = PANE_H as i32 - 18;
             draw_text(pane_rgb, PANE_W, PANE_H, tx, ty, &readout, LABEL_COLOR, 1);
+
+            // Optional view/cut/move mode badge in top-right of ISO pane
+            let mut legend_y = 12i32;
+            if let Some(b) = badge {
+                let upper = b.to_ascii_uppercase();
+                let bw = upper.len() as i32 * 6;
+                let bx = PANE_W as i32 - bw - 12;
+                draw_rect_filled(
+                    pane_rgb,
+                    PANE_W,
+                    PANE_H,
+                    bx - 4,
+                    legend_y - 3,
+                    bw + 8,
+                    13,
+                    [226, 232, 240],
+                );
+                draw_text(pane_rgb, PANE_W, PANE_H, bx, legend_y, &upper, LABEL_COLOR, 1);
+                legend_y += 18;
+            }
+
+            // Compact per-part color legend for multi-part assemblies (top-right of ISO)
+            if parts.len() > 1 {
+                let shown = parts.len().min(6);
+                let mut max_lbl_chars = 0usize;
+                for (name, _) in parts.iter().take(shown) {
+                    max_lbl_chars = max_lbl_chars.max(name.len().min(14));
+                }
+                let lx = (PANE_W as i32 - (max_lbl_chars as i32 * 6) - 24).max(PANE_W as i32 / 2);
+                for (idx, (name, _)) in parts.iter().take(shown).enumerate() {
+                    let col = colors
+                        .get(idx)
+                        .copied()
+                        .unwrap_or_else(|| part_color(idx));
+                    let lbl: String = name.chars().take(14).collect::<String>().to_ascii_uppercase();
+                    draw_rect_filled(pane_rgb, PANE_W, PANE_H, lx, legend_y, 8, 8, col);
+                    draw_text(
+                        pane_rgb,
+                        PANE_W,
+                        PANE_H,
+                        lx + 11,
+                        legend_y + 1,
+                        &lbl,
+                        LABEL_COLOR,
+                        1,
+                    );
+                    legend_y += 12;
+                }
+            }
         }
     }
 
@@ -839,12 +987,26 @@ fn write_gbuf_fragment(
     let cell0 = &mut gbuf[idx];
     if let Some(g2) = gbuf2 {
         if frag.depth < cell0.depth - 1e-5 {
-            if cell0.depth - frag.depth > 1e-4 {
-                g2[idx] = *cell0;
-            }
+            let prev = *cell0;
             *cell0 = frag;
-        } else if frag.depth > cell0.depth + 1e-4 && frag.depth < g2[idx].depth - 1e-5 {
-            g2[idx] = frag;
+            if prev.part_id != u16::MAX && prev.depth - frag.depth > 1e-4 {
+                // Prefer keeping an inner surface from a DIFFERENT part in gbuf2
+                let prev_diff = prev.part_id != frag.part_id;
+                let g2_diff = g2[idx].part_id != u16::MAX && g2[idx].part_id != frag.part_id;
+                if (prev_diff && !g2_diff)
+                    || (prev_diff == g2_diff && prev.depth < g2[idx].depth - 1e-5)
+                {
+                    g2[idx] = prev;
+                }
+            }
+        } else if frag.depth > cell0.depth + 1e-4 {
+            let frag_diff = frag.part_id != cell0.part_id;
+            let g2_diff = g2[idx].part_id != u16::MAX && g2[idx].part_id != cell0.part_id;
+            if (frag_diff && !g2_diff)
+                || (frag_diff == g2_diff && frag.depth < g2[idx].depth - 1e-5)
+            {
+                g2[idx] = frag;
+            }
         }
     } else if frag.depth < cell0.depth {
         *cell0 = frag;
@@ -1344,6 +1506,7 @@ mod tests {
                 view: ViewMode::Quad,
                 cut: None,
                 part_colors: colors.clone(),
+                badge: None,
             },
         )
         .unwrap();
@@ -1434,6 +1597,7 @@ mod tests {
                     offset: 5.0,
                 }),
                 part_colors: HashMap::new(),
+                badge: Some("CUT Z=5.0".to_string()),
             },
         )
         .unwrap();

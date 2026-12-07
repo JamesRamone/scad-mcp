@@ -1306,7 +1306,7 @@ pub fn prepare_driver_with_options(
                     ));
                 } else {
                     lint_notes.push(format!(
-                        "uses undefined prelude symbol(s) [{}]; run `scad-mcp sync {fname}` to add standalone OpenSCAD GUI definitions",
+                        "GUI sync: run `scad-mcp sync {fname}` (uses {})",
                         missing.join(", ")
                     ));
                 }
@@ -1334,7 +1334,7 @@ pub fn prepare_driver_with_options(
         && !dep_scan.dep_has_resolution
         && !opts.sets_resolution();
     if fn_defaulted {
-        lint_notes.push("note: defaulted $fn=48 (none of $fn/$fa/$fs set)".to_string());
+        lint_notes.push("defaulted $fn=48 (none of $fn/$fa/$fs set)".to_string());
     }
     let uses_dollar_t = uses_dollar_t_in_clean(&clean_blank) || dep_scan.dep_uses_dollar_t;
 
