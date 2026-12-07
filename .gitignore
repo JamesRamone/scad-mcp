@@ -7,3 +7,4 @@
 .scad-mcp-cache.json
 scripts/__pycache__/
 *.pyc
+.amp/

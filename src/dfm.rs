@@ -238,12 +238,29 @@ fn compute_min_wall(mesh: &Mesh, bvh: &Bvh) -> Option<f64> {
     }
 }
 
+fn point_to_segment_dist_sq_2d(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let abx = b[0] - a[0];
+    let aby = b[1] - a[1];
+    let len_sq = abx * abx + aby * aby;
+    if len_sq <= 1e-24 {
+        let dx = p[0] - a[0];
+        let dy = p[1] - a[1];
+        return dx * dx + dy * dy;
+    }
+    let t = (((p[0] - a[0]) * abx + (p[1] - a[1]) * aby) / len_sq).clamp(0.0, 1.0);
+    let dx = p[0] - (a[0] + t * abx);
+    let dy = p[1] - (a[1] + t * aby);
+    dx * dx + dy * dy
+}
+
 fn compute_max_bridge(mesh: &Mesh, z_min: f64) -> f64 {
+    // Only nearly-horizontal downward faces (within ~8° of flat) qualify as bridges;
+    // steeper curved overhangs are already reported by overhang(>45°).
     let bridge_tris: Vec<usize> = mesh
         .triangles
         .iter()
         .enumerate()
-        .filter(|(_, t)| t.area > 0.0 && t.normal[2] < -0.95 && !is_bed_contact_tri(t, z_min))
+        .filter(|(_, t)| t.area > 0.0 && t.normal[2] < -0.99 && !is_bed_contact_tri(t, z_min))
         .map(|(i, _)| i)
         .collect();
     if bridge_tris.is_empty() {
@@ -284,18 +301,23 @@ fn compute_max_bridge(mesh: &Mesh, z_min: f64) -> f64 {
         }
     }
 
-    let mut clusters: FastHashMap<usize, FastHashMap<u32, [f64; 2]>> = FastHashMap::default();
+    let mut cluster_tris: FastHashMap<usize, Vec<usize>> = FastHashMap::default();
     for (local_idx, &tri_idx) in bridge_tris.iter().enumerate() {
         let root = find(&mut parent, local_idx);
-        let pts_map = clusters.entry(root).or_default();
-        let tri = &mesh.triangles[tri_idx];
-        for (vi, v) in tri.v_idx.iter().zip(tri.v.iter()) {
-            pts_map.entry(*vi).or_insert([v[0], v[1]]);
-        }
+        cluster_tris.entry(root).or_default().push(tri_idx);
     }
 
     let mut max_bridge = 0.0f64;
-    for pts_map in clusters.values() {
+    for tris in cluster_tris.values() {
+        let mut pts_map: FastHashMap<u32, [f64; 2]> = FastHashMap::default();
+        let mut cluster_area = 0.0f64;
+        for &tri_idx in tris {
+            let tri = &mesh.triangles[tri_idx];
+            cluster_area += tri.area * (-tri.normal[2]).clamp(0.0, 1.0);
+            for (vi, v) in tri.v_idx.iter().zip(tri.v.iter()) {
+                pts_map.entry(*vi).or_insert([v[0], v[1]]);
+            }
+        }
         if pts_map.len() < 3 {
             continue;
         }
@@ -334,7 +356,80 @@ fn compute_max_bridge(mesh: &Mesh, z_min: f64) -> f64 {
             if v < min_v { min_v = v; }
             if v > max_v { max_v = v; }
         }
-        let span = (max_u - min_u).min(max_v - min_v);
+        let span_u = max_u - min_u;
+        let span_v = max_v - min_v;
+        let pca_span = span_u.min(span_v);
+        let bbox_area = span_u * span_v;
+        if bbox_area <= 1e-9 {
+            continue;
+        }
+
+        // Solid/convex patches (rectangles, circles, slots) use PCA minor span directly.
+        // Hollow rings, frames, or thin perimeter strips (e.g. bottom fillet skirts) have
+        // low fill ratio, where PCA minor span would falsely report the outer ring width;
+        // measure actual inscribed width via distance from interior samples to boundary edges.
+        let fill_ratio = cluster_area / bbox_area;
+        let span = if fill_ratio >= 0.55 {
+            pca_span
+        } else {
+            let mut edge_counts: FastHashMap<u64, (u32, [f64; 2], [f64; 2])> =
+                FastHashMap::with_capacity_and_hasher(tris.len() * 3, Default::default());
+            let mut samples: Vec<[f64; 2]> = Vec::with_capacity(tris.len() * 2);
+            for &tri_idx in tris {
+                let tri = &mesh.triangles[tri_idx];
+                samples.push([
+                    (tri.v[0][0] + tri.v[1][0] + tri.v[2][0]) / 3.0,
+                    (tri.v[0][1] + tri.v[1][1] + tri.v[2][1]) / 3.0,
+                ]);
+                for e in 0..3 {
+                    let i0 = e;
+                    let i1 = (e + 1) % 3;
+                    let a = tri.v_idx[i0];
+                    let b = tri.v_idx[i1];
+                    let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+                    let key = ((lo as u64) << 32) | (hi as u64);
+                    edge_counts
+                        .entry(key)
+                        .and_modify(|entry| entry.0 += 1)
+                        .or_insert((1, [tri.v[i0][0], tri.v[i0][1]], [tri.v[i1][0], tri.v[i1][1]]));
+                }
+            }
+            let mut boundary_edges: Vec<([f64; 2], [f64; 2])> = Vec::new();
+            for &(count, p0, p1) in edge_counts.values() {
+                if count == 1 {
+                    boundary_edges.push((p0, p1));
+                } else {
+                    samples.push([0.5 * (p0[0] + p1[0]), 0.5 * (p0[1] + p1[1])]);
+                }
+            }
+            if boundary_edges.is_empty() {
+                pca_span
+            } else {
+                const MAX_BRIDGE_SAMPLES: usize = 512;
+                let step = (samples.len() / MAX_BRIDGE_SAMPLES).max(1);
+                let mut max_inscribed_r_sq = 0.0f64;
+                let mut idx = 0;
+                while idx < samples.len() {
+                    let p = samples[idx];
+                    let mut min_d2 = f64::INFINITY;
+                    for &(e0, e1) in &boundary_edges {
+                        let d2 = point_to_segment_dist_sq_2d(p, e0, e1);
+                        if d2 < min_d2 {
+                            min_d2 = d2;
+                            if min_d2 <= max_inscribed_r_sq {
+                                break;
+                            }
+                        }
+                    }
+                    if min_d2.is_finite() && min_d2 > max_inscribed_r_sq {
+                        max_inscribed_r_sq = min_d2;
+                    }
+                    idx += step;
+                }
+                (2.0 * max_inscribed_r_sq.sqrt()).min(pca_span)
+            }
+        };
+
         if span > max_bridge {
             max_bridge = span;
         }
@@ -2679,6 +2774,43 @@ mod tests {
             hint.overhang_pct < 3.0,
             "expected near-zero overhang, got {}",
             hint.overhang_pct
+        );
+    }
+
+    #[test]
+    fn max_bridge_hollow_perimeter_ring_reports_strip_width_not_outer_span() {
+        // Construct a 100x70 mm hollow rectangular ring at z=1.0 (above z_min=0)
+        // with a 2.0 mm wide downward-facing perimeter strip (analogous to a bottom
+        // fillet skirt or thin stepped flange). Outer minor axis is 70 mm, but the
+        // true suspended strip width is only ~2 mm (up to 2*sqrt(2) at miter corners).
+        let mut tris = Vec::new();
+        // Base pad on bed (z=0..1) so z_min=0
+        tris.extend(make_box_triangles([-48.0, -33.0, 0.0], [48.0, 33.0, 1.0]));
+
+        let outer = [
+            [-50.0f32, -35.0, 1.0],
+            [50.0, -35.0, 1.0],
+            [50.0, 35.0, 1.0],
+            [-50.0, 35.0, 1.0],
+        ];
+        let inner = [
+            [-48.0f32, -33.0, 1.0],
+            [48.0, -33.0, 1.0],
+            [48.0, 33.0, 1.0],
+            [-48.0, 33.0, 1.0],
+        ];
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            // Downward-facing (-Z normal) quad split into 2 triangles
+            tris.push([outer[i], inner[i], inner[j]]);
+            tris.push([outer[i], inner[j], outer[j]]);
+        }
+        let mesh = build_mesh_from_f32_triangles(&tris);
+        let d = compute_dfm(&mesh);
+        assert!(
+            d.max_bridge > 1.5 && d.max_bridge < 4.0,
+            "expected ~2-2.8 mm strip width, not 70 mm outer span; got {}",
+            d.max_bridge
         );
     }
 

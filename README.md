@@ -1,6 +1,6 @@
 # scad-mcp
 
-**A ~780 KB pure-Rust MCP server & CLI that gives AI agents watertight topology checks, BVH inter-part clearance, DFM overhangs, 2D cross-sections, and CPU 4-view renders on top of real OpenSCAD (`--backend=manifold`) + BOSL2.**
+**A ~1.4 MB pure-Rust MCP server & CLI that gives AI agents watertight topology checks, BVH inter-part clearance, DFM printability diagnostics, 2D cross-sections, and CPU 4-view renders on top of real OpenSCAD (`--backend=manifold`) + BOSL2.**
 
 `scad-mcp` wraps OpenSCAD in a fast, high-signal verification and visualization loop built for 3D-printable parts and multi-part assemblies—with **zero** Python, `trimesh`, Node.js, GPU/OpenGL, or `Xvfb` dependencies.
 
@@ -12,9 +12,9 @@
 </table>
 
 ```text
-STATUS: OK | WT=ok NM=0 | parts=2 | comp=2 | 1176ms
+STATUS: OK | WT=ok NM=0 | parts=2 | comp=2 | tris=4820 | 612ms
 BBOX:   80.0 x 55.0 x 27.2 mm (vol=39969.0 mm³)
-DFM:    bed=4182.4 mm² | overhang(>45°)=12.4% (4133.7 mm²)
+DFM:    bed=4182.4 mm² | overhang(>45°)=12.4% (4133.7 mm²) | min_wall=2.00mm | max_bridge=2.5 mm
 PARTS:  base <-> lid: clearance=0.20 mm (collision=0)
 ```
 
@@ -24,7 +24,7 @@ PARTS:  base <-> lid: clearance=0.20 mm (collision=0)
 - **Strict geometry & topology verification:** Pure-Rust binary STL analysis checking watertightness (`WT=ok`), non-manifold edges and pinch vertices (`NM=0`), connected components, `f64` bounding box & signed volume, and OpenSCAD stderr `ERROR:` / `assert()` detection (even when OpenSCAD exits `0`).
 - **DFM, printability & BVH inter-part clearance:** Per-part bed contact area, floating `z_min` alert, overhangs `>45°` (`%` and `mm²`), `min_wall` thin-wall check, `max_bridge` span, 6-orientation `HINT:`, kinematic `move` sweep, and BVH-accelerated pairwise `part()` checks distinguishing separation clearance, flush `0.00 mm` contact, volumetric collision, and nested containment.
 - **CPU 4-view quad PNG renderer:** Pure-Rust `1024×768` software rasterizer producing **Front / Right / Top (or Bottom) / Isometric** views with per-part colors (`part(name, color=...)`), `exploded` and `xray` modes, `cut` 3D cutaway planes, silhouette/crease edges, backface warning tint, axis triad, and scale bar.
-- **Pure-Rust 2D cross-section slicing:** Axis-aligned (`z`, `x`, `y`) mesh slicing with contour/hole/area metrics, per-part colored PNG output, and CLI SVG export—fully compatible with BOSL2 and `use <...>` files.
+- **Pure-Rust 2D cross-section slicing:** Axis-aligned (`z`, `x`, `y`) mesh slicing with contour/hole/area metrics, per-loop centers & diameters (`LOOPS:`), per-part colored PNG output, and CLI SVG export—fully compatible with BOSL2 and `use <...>` files.
 - **Named multi-part `.3mf` & binary `.stl` export:** Pure-Rust `.3mf` ZIP packer preserving `part()` names and `unit="millimeter"` for PrusaSlicer, OrcaSlicer, and Bambu Studio.
 - **Portable prelude helpers:** Automatic wrapper-based injection of `eps`, `part(name)`, `through_hole`, and `pocket` (leaving `.scad` files untouched during modeling, with `scad-mcp sync <file.scad>` to write standalone GUI definitions on demand).
 
@@ -125,16 +125,22 @@ Then set `"OPENSCAD_BIN": "/path/to/.local/bin/openscad"` in your MCP server `en
 | --- | --- |
 | `spec` | Returns a compact (~500-token) OpenSCAD modeling guide (adaptive to whether BOSL2 is installed), prelude API, and FDM clearance defaults. |
 | `eval` | Compiles and validates a model (`file` or `code`), returning a ~100-token spatial/DFM/clearance summary (with `Δbbox`/`Δvol` diff) plus a `1024×768` 4-view quad PNG. |
-| `section` | Slices the compiled mesh along `z`, `x`, or `y` at `offset` (mm), returning 2D area/contour/bbox metrics and a per-part colored cross-section PNG. |
+| `section` | Slices the compiled mesh along `z`, `x`, or `y` at `offset` (mm), returning 2D area/contour/bbox metrics, per-loop centers & sizes (`LOOPS:`), and a per-part colored cross-section PNG. |
 | `export` | Validates the model (when `strict: true`) and writes a named multi-part `.3mf` (default) or binary `.stl` file. |
 
-Example `eval` text output:
+Example `eval` and `section` text output:
 
 ```text
-STATUS: OK | WT=ok NM=0 | parts=2 | comp=2 | 142ms
+STATUS: OK | WT=ok NM=0 | parts=2 | comp=2 | tris=4820 | 142ms
 BBOX:   60.0 x 40.0 x 24.2 mm (vol=18420.5 mm³, Δvol=+1240.0 mm³)
-DFM:    bed=2310.0 mm² | overhang(>45°)=0.0% (0.0 mm²)
+DFM:    bed=2310.0 mm² | overhang(>45°)=0.0% (0.0 mm²) | min_wall=2.00mm
 PARTS:  base <-> lid: clearance=0.20 mm (collision=0)
+```
+
+```text
+SECTION: Z=8.00 mm (axes X-Y) | contours=5 holes=5 | area=941.30 mm²
+BBOX_2D: X=[-50.00..50.00] (100.00 mm) x Y=[-35.00..35.00] (70.00 mm)
+LOOPS:   outer(0,0,100x70) | outer(-35,-22.5,Ø7) | outer(-35,22.5,Ø7) | ... | hole(-35,-22.5,Ø2.6)
 ```
 
 ## CLI Usage

@@ -56,7 +56,7 @@ const SPEC_BOSL2_INSTALLED: &str = r#"
 ```scad
 include <BOSL2/std.scad>
 // Bottom-anchored primitives rest cleanly on Z = 0:
-cuboid([60, 40, 12], rounding=2, edges="Z", anchor=BOTTOM);
+cuboid([60, 40, 12], rounding=2, edges="Z", anchor=BOTTOM); // or edges="ALL", except=TOP (except is a separate arg, not edges())
 cyl(d=20, h=10, chamfer1=0.6, anchor=BOTTOM);
 // Named subtractions:
 diff() cuboid([40, 40, 10], anchor=BOTTOM)
@@ -605,9 +605,14 @@ impl Engine {
             compiled.elapsed_ms
         };
 
+        let tris_total: usize = if compiled.parts.len() > 1 && !compiled.untagged_geometry {
+            compiled.parts.iter().map(|(_, m)| m.triangles.len()).sum()
+        } else {
+            asm.triangles.len()
+        };
         let mut lines = Vec::new();
         lines.push(format!(
-            "STATUS: {status_lbl} | WT={wt_lbl} NM={} | parts={parts_num} | comp={}{comp_delta} | {}ms",
+            "STATUS: {status_lbl} | WT={wt_lbl} NM={} | parts={parts_num} | comp={}{comp_delta} | tris={tris_total} | {}ms",
             validation.nm_total, topo.connected_components, reported_ms
         ));
 
@@ -751,8 +756,15 @@ impl Engine {
             } else {
                 Vec::new()
             };
+            let has_non_empty_err = compiled
+                .errors
+                .iter()
+                .any(|e| !e.contains("Current top level object is empty"));
             for e in &compiled.errors {
-                lines.push(format!("ERROR:  {e}"));
+                if has_non_empty_err && e.contains("Current top level object is empty") {
+                    continue;
+                }
+                lines.push(format!("ERROR:  {}", strip_diag_prefix(e, "ERROR:")));
             }
             if lines.is_empty() {
                 lines.push(format!(
@@ -851,8 +863,15 @@ impl Engine {
 
         let Some(asm) = compiled.assembly.as_ref() else {
             let mut lines = vec!["ERROR: Export failed: no geometry produced".to_string()];
+            let has_non_empty_err = compiled
+                .errors
+                .iter()
+                .any(|e| !e.contains("Current top level object is empty"));
             for e in &compiled.errors {
-                lines.push(format!("ERROR: {e}"));
+                if has_non_empty_err && e.contains("Current top level object is empty") {
+                    continue;
+                }
+                lines.push(format!("ERROR: {}", strip_diag_prefix(e, "ERROR:")));
             }
             for trace in &compiled.traces {
                 lines.push(trace.clone());

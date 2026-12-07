@@ -157,7 +157,12 @@ impl SectionResult {
                 max[1] - min[1]
             ));
         }
-        if self.parts.len() > 1 || self.parts.first().map(|p| p.name.as_str()) != Some("model") {
+        let multi_part = self.parts.len() > 1
+            || self.parts.first().map(|p| p.name.as_str()) != Some("model");
+        if let Some(loops_line) = format_loop_summaries(&self.parts, multi_part) {
+            lines.push(loops_line);
+        }
+        if multi_part {
             let mut spans = Vec::new();
             for p in &self.parts {
                 if let Some((mn, mx)) = p.bbox_2d {
@@ -184,6 +189,130 @@ impl SectionResult {
         }
         lines.join("\n")
     }
+}
+
+fn fmt_compact_mm(v: f64) -> String {
+    let v = if v.abs() < 0.005 { 0.0 } else { v };
+    let s = format!("{v:.2}");
+    let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+    if trimmed == "-0" {
+        "0".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn format_loop_summaries(parts: &[PartSlice], multi_part: bool) -> Option<String> {
+    const MAX_REPORTED_LOOPS: usize = 12;
+
+    struct LoopInfo<'a> {
+        part: &'a str,
+        is_hole: bool,
+        abs_area: f64,
+        cu: f64,
+        cv: f64,
+        w: f64,
+        h: f64,
+        circular_d: Option<f64>,
+    }
+
+    let mut infos: Vec<LoopInfo<'_>> = Vec::new();
+    for p in parts {
+        for lp in &p.loops {
+            if !lp.closed || lp.points.len() < 3 {
+                continue;
+            }
+            let signed_area = polygon_signed_area(&lp.points);
+            let abs_area = signed_area.abs();
+            if abs_area < 1e-6 {
+                continue;
+            }
+            let mut mn = [f64::INFINITY; 2];
+            let mut mx = [f64::NEG_INFINITY; 2];
+            for pt in &lp.points {
+                mn[0] = mn[0].min(pt[0]);
+                mn[1] = mn[1].min(pt[1]);
+                mx[0] = mx[0].max(pt[0]);
+                mx[1] = mx[1].max(pt[1]);
+            }
+            let w = mx[0] - mn[0];
+            let h = mx[1] - mn[1];
+            let cu = 0.5 * (mn[0] + mx[0]);
+            let cv = 0.5 * (mn[1] + mx[1]);
+            let circular_d = if w > 0.0 && h > 0.0 {
+                let aspect_err = (w - h).abs() / w.max(h);
+                let d = 0.5 * (w + h);
+                let circle_area = std::f64::consts::FRAC_PI_4 * d * d;
+                let area_err = (abs_area - circle_area).abs() / circle_area;
+                if aspect_err < 0.03 && area_err < 0.05 {
+                    Some(d)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            infos.push(LoopInfo {
+                part: p.name.as_str(),
+                is_hole: signed_area < 0.0,
+                abs_area,
+                cu,
+                cv,
+                w,
+                h,
+                circular_d,
+            });
+        }
+    }
+
+    if infos.is_empty() {
+        return None;
+    }
+
+    // Outers first then holes; within each group, largest area first, then (u, v) order.
+    infos.sort_by(|a, b| {
+        a.is_hole
+            .cmp(&b.is_hole)
+            .then_with(|| {
+                let area_diff = (a.abs_area - b.abs_area).abs();
+                let area_scale = a.abs_area.max(b.abs_area).max(1.0);
+                if area_diff / area_scale > 0.02 {
+                    b.abs_area.total_cmp(&a.abs_area)
+                } else {
+                    a.cu.total_cmp(&b.cu).then_with(|| a.cv.total_cmp(&b.cv))
+                }
+            })
+    });
+
+    let total = infos.len();
+    let mut entries: Vec<String> = infos
+        .iter()
+        .take(MAX_REPORTED_LOOPS)
+        .map(|info| {
+            let kind = if info.is_hole { "hole" } else { "outer" };
+            let dim = if let Some(d) = info.circular_d {
+                format!("Ø{}", fmt_compact_mm(d))
+            } else {
+                format!("{}x{}", fmt_compact_mm(info.w), fmt_compact_mm(info.h))
+            };
+            let prefix = if multi_part {
+                format!("{}:", info.part)
+            } else {
+                String::new()
+            };
+            format!(
+                "{prefix}{kind}({},{},{dim})",
+                fmt_compact_mm(info.cu),
+                fmt_compact_mm(info.cv)
+            )
+        })
+        .collect();
+
+    if total > MAX_REPORTED_LOOPS {
+        entries.push(format!("(+{} more)", total - MAX_REPORTED_LOOPS));
+    }
+
+    Some(format!("LOOPS:   {}", entries.join(" | ")))
 }
 
 /// Content-hash mesh cache so `eval` followed by `section` avoids re-running OpenSCAD.
