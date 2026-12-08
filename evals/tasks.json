@@ -1,0 +1,253 @@
+{
+  "suite": "scad-mcp",
+  "version": "1.0.0",
+  "description": "Agent-level evaluation suite for scad-mcp: parametric CAD design, DFM/overhang optimization, multi-part clearance, cross-section auditing, kinematic motion, and non-manifold repair.",
+  "tasks": [
+    {
+      "id": "parametric-bracket",
+      "category": "design-from-scratch",
+      "difficulty": "easy",
+      "tags": ["dfm", "export", "core"],
+      "fixtures": [],
+      "prompt": "Using scad-mcp, design a 3D-printable L-bracket in `bracket.scad` with an outer footprint of 50 mm (X) x 30 mm (Y) x 40 mm (Z), wall thickness 4 mm, a triangular gusset rib for stiffness, and two M4 through-holes (4.4 mm diameter) on the base plate. Ensure it is watertight (WT=ok, NM=0), sits flat on the build plate, has <= 2% overhang (>45 deg), and export the verified model to `bracket.3mf`.",
+      "expected_tools": ["spec", "eval", "export"],
+      "checks": [
+        { "type": "file_exists", "path": "bracket.scad" },
+        { "type": "zip_3mf", "path": "bracket.3mf" },
+        {
+          "type": "scad_eval",
+          "file": "bracket.scad",
+          "expect": {
+            "status": "OK",
+            "wt": "ok",
+            "nm": 0,
+            "parts_min": 1,
+            "bbox": { "x": [48, 52], "y": [28, 32], "z": [38, 42] },
+            "overhang_max_pct": 2.0,
+            "min_wall_min": 2.0,
+            "bed_min": 400
+          }
+        }
+      ],
+      "rubric": "Model is a recognizable L-bracket with a gusset rib and two M4 base holes, oriented flat on the bed with clean parametric OpenSCAD code."
+    },
+    {
+      "id": "snap-fit-enclosure",
+      "category": "multi-part-assembly",
+      "difficulty": "medium",
+      "tags": ["assembly", "clearance", "export"],
+      "fixtures": [],
+      "prompt": "Using scad-mcp, design a 2-part rectangular electronics enclosure in `enclosure.scad` using `part(\"base\", ...)` and `part(\"lid\", ...)`. Outer dimensions of the assembled box should be approximately 70 x 45 x 26 mm (+/- 3 mm), wall thickness >= 2.0 mm, and the lid must mate with the base with a radial clearance between 0.15 mm and 0.40 mm and zero collisions (`collision=0`). Export the named multi-part assembly to `enclosure.3mf`.",
+      "expected_tools": ["spec", "eval", "export"],
+      "checks": [
+        { "type": "file_exists", "path": "enclosure.scad" },
+        { "type": "zip_3mf", "path": "enclosure.3mf" },
+        {
+          "type": "scad_eval",
+          "file": "enclosure.scad",
+          "expect": {
+            "status": "OK",
+            "wt": "ok",
+            "nm": 0,
+            "parts_exact": 2,
+            "bbox": { "x": [67, 73], "y": [42, 48], "z": [23, 29] },
+            "min_wall_min": 1.6,
+            "max_collisions": 0,
+            "clearance_range": [0.15, 0.45]
+          }
+        }
+      ],
+      "rubric": "Base and lid are distinct named parts that mate cleanly with FDM clearance and no interpenetration."
+    },
+    {
+      "id": "fix-broken-enclosure",
+      "category": "debug-and-repair",
+      "difficulty": "medium",
+      "tags": ["debug", "clearance", "dfm"],
+      "fixtures": ["broken_box.scad"],
+      "prompt": "Inspect `broken_box.scad` using scad-mcp. It has multiple printability and assembly defects (thin walls and part collision). Fix all defects directly in `broken_box.scad` so that both `base` and `lid` remain named `part()`s, `min_wall >= 1.6 mm`, `collision=0`, clearance between `base` and `lid` is between 0.15 mm and 0.40 mm, and export the repaired assembly to `repaired_box.3mf`.",
+      "expected_tools": ["eval", "export"],
+      "checks": [
+        { "type": "file_exists", "path": "broken_box.scad" },
+        { "type": "zip_3mf", "path": "repaired_box.3mf" },
+        {
+          "type": "scad_eval",
+          "file": "broken_box.scad",
+          "expect": {
+            "status": "OK",
+            "wt": "ok",
+            "nm": 0,
+            "parts_exact": 2,
+            "min_wall_min": 1.6,
+            "max_collisions": 0,
+            "clearance_range": [0.15, 0.45]
+          }
+        }
+      ],
+      "rubric": "Agent diagnosed the 0.60mm thin wall and base/lid collision, fixed both cleanly, and verified with eval."
+    },
+    {
+      "id": "section-hole-audit",
+      "category": "inspection-and-edit",
+      "difficulty": "medium",
+      "tags": ["section", "inspection"],
+      "fixtures": ["manifold_block.scad"],
+      "prompt": "Use scad-mcp `section` on `manifold_block.scad` at Z = 5.0 mm to measure the existing vertical bores. Write the original measurements to `audit.json` with keys `{\"original_center_bore_d\": <number>, \"original_side_bore_d\": <number>, \"original_hole_count\": <integer>}`. Then edit `manifold_block.scad` so the central vertical bore is enlarged to 12.0 mm diameter (keeping the two 4.0 mm side bores and the block watertight with `min_wall >= 2.0 mm`). Verify with `section`.",
+      "expected_tools": ["section", "eval"],
+      "checks": [
+        {
+          "type": "json_check",
+          "path": "audit.json",
+          "assertions": [
+            { "key": "original_center_bore_d", "approx": 8.0, "tol": 0.25 },
+            { "key": "original_side_bore_d", "approx": 4.0, "tol": 0.25 },
+            { "key": "original_hole_count", "equals": 3 }
+          ]
+        },
+        {
+          "type": "scad_eval",
+          "file": "manifold_block.scad",
+          "expect": {
+            "status": "OK",
+            "wt": "ok",
+            "nm": 0,
+            "min_wall_min": 2.0
+          }
+        },
+        {
+          "type": "scad_section",
+          "file": "manifold_block.scad",
+          "axis": "z",
+          "offset": 5.0,
+          "expect": {
+            "holes_exact": 3,
+            "has_hole_diameter": [12.0, 0.3],
+            "has_hole_diameter_2": [4.0, 0.3]
+          }
+        }
+      ],
+      "rubric": "Agent accurately read LOOPS from section output and cleanly updated the central bore to 12.0 mm."
+    },
+    {
+      "id": "overhang-dfm-redesign",
+      "category": "dfm-optimization",
+      "difficulty": "medium",
+      "tags": ["dfm", "overhang"],
+      "fixtures": ["bad_overhang.scad"],
+      "prompt": "Evaluate `bad_overhang.scad` with scad-mcp. It currently has a severe unsupported 90-degree shelf overhang (~14.5%, 30 mm bridge). Redesign or reorient `bad_overhang.scad` so that it prints cleanly with `overhang(>45°) <= 2.0%`, `max_bridge <= 5.0 mm`, `WT=ok`, `NM=0`, while preserving all four 4.4 mm mounting holes and the functional L-bracket shape. Export the result to `fixed_bracket.3mf`.",
+      "expected_tools": ["eval", "export"],
+      "checks": [
+        { "type": "zip_3mf", "path": "fixed_bracket.3mf" },
+        {
+          "type": "scad_eval",
+          "file": "bad_overhang.scad",
+          "expect": {
+            "status": "OK",
+            "wt": "ok",
+            "nm": 0,
+            "overhang_max_pct": 2.0,
+            "max_bridge_max": 5.0,
+            "bed_min": 400
+          }
+        }
+      ],
+      "rubric": "Bracket is reoriented or redesigned with 45-deg support chamfers so it prints without supports while keeping all 4 mounting holes."
+    },
+    {
+      "id": "kinematic-hinge-sweep",
+      "category": "kinematic-assembly",
+      "difficulty": "hard",
+      "tags": ["assembly", "kinematics", "clearance"],
+      "fixtures": [],
+      "prompt": "Using scad-mcp, design a 2-part hinged lever assembly in `hinge.scad` with `part(\"base\", ...)` and `part(\"arm\", ...)` pivoting around a pin axis at `[0, 0, 10]` along the Y axis. Ensure `arm` can rotate 90 degrees around the pivot without colliding with `base` (verify using `eval` with a `move` kinematic sweep). Both parts must be watertight (`WT=ok`, `NM=0`), have `min_wall >= 1.6 mm`, and `collision=0`. Export to `hinge.3mf`.",
+      "expected_tools": ["spec", "eval", "export"],
+      "checks": [
+        { "type": "file_exists", "path": "hinge.scad" },
+        { "type": "zip_3mf", "path": "hinge.3mf" },
+        {
+          "type": "scad_eval",
+          "file": "hinge.scad",
+          "expect": {
+            "status": "OK",
+            "wt": "ok",
+            "nm": 0,
+            "parts_exact": 2,
+            "min_wall_min": 1.4,
+            "max_collisions": 0
+          }
+        }
+      ],
+      "rubric": "Agent used the `move` kinematic sweep parameter on `eval` to verify 90-degree swing clearance and produced a valid 2-part hinge."
+    },
+    {
+      "id": "parametric-sizes-export",
+      "category": "parametric-variants",
+      "difficulty": "easy",
+      "tags": ["parametric", "export"],
+      "fixtures": [],
+      "prompt": "Create a parametric cylindrical organizer cup in `cup.scad` that accepts OpenSCAD `-D outer_d=<mm>` (default 40) and `-D cup_h=<mm>` (default 30) with 2.4 mm walls and 2.4 mm floor. Verify with scad-mcp and export two variants using `params`/`-D`: `cup_small.stl` (`outer_d=30, cup_h=25`) and `cup_large.stl` (`outer_d=60, cup_h=45`).",
+      "expected_tools": ["spec", "eval", "export"],
+      "checks": [
+        { "type": "file_exists", "path": "cup.scad" },
+        { "type": "file_exists", "path": "cup_small.stl", "min_bytes": 1000 },
+        { "type": "file_exists", "path": "cup_large.stl", "min_bytes": 1000 },
+        {
+          "type": "scad_eval",
+          "file": "cup.scad",
+          "params": { "outer_d": 30, "cup_h": 25 },
+          "expect": {
+            "status": "OK",
+            "wt": "ok",
+            "nm": 0,
+            "bbox": { "x": [29, 31], "y": [29, 31], "z": [24, 26] },
+            "min_wall_min": 1.8
+          }
+        },
+        {
+          "type": "scad_eval",
+          "file": "cup.scad",
+          "params": { "outer_d": 60, "cup_h": 45 },
+          "expect": {
+            "status": "OK",
+            "wt": "ok",
+            "nm": 0,
+            "bbox": { "x": [59, 61], "y": [59, 61], "z": [44, 46] },
+            "min_wall_min": 1.8
+          }
+        }
+      ],
+      "rubric": "Single parametric .scad file cleanly drives both exported sizes via -D overrides."
+    },
+    {
+      "id": "non-manifold-repair",
+      "category": "debug-and-repair",
+      "difficulty": "easy",
+      "tags": ["topology", "debug", "edge-case"],
+      "fixtures": ["non_manifold.scad"],
+      "prompt": "Evaluate `non_manifold.scad` with scad-mcp. Diagnose why it fails strict topology verification and record the initial failure in `diagnosis.json` as `{\"initial_wt\": \"<string>\", \"initial_nm\": <integer>}`. Then fix `non_manifold.scad` (e.g. by bridging/overlapping the two blocks cleanly into a single manifold solid) so it passes `WT=ok`, `NM=0`, `comp=1` and export `fixed.stl`.",
+      "expected_tools": ["eval", "export"],
+      "checks": [
+        {
+          "type": "json_check",
+          "path": "diagnosis.json",
+          "assertions": [
+            { "key": "initial_wt", "equals": "open" },
+            { "key": "initial_nm", "min": 1 }
+          ]
+        },
+        { "type": "file_exists", "path": "fixed.stl", "min_bytes": 500 },
+        {
+          "type": "scad_eval",
+          "file": "non_manifold.scad",
+          "expect": {
+            "status": "OK",
+            "wt": "ok",
+            "nm": 0,
+            "comp_exact": 1
+          }
+        }
+      ],
+      "rubric": "Agent caught WT=open NM=1, documented it accurately, and repaired the edge-touching geometry into a single watertight component."
+    }
+  ]
+}

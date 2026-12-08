@@ -235,7 +235,12 @@ fn explode_parts(parts: &[(String, Mesh)]) -> Vec<(String, Mesh)> {
             }
             (
                 name.clone(),
-                transform_mesh(m, [0.0, 0.0, z_shifts[idx]], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+                transform_mesh(
+                    m,
+                    [0.0, 0.0, z_shifts[idx]],
+                    [0.0, 0.0, 0.0],
+                    [0.0, 0.0, 0.0],
+                ),
             )
         })
         .collect()
@@ -274,7 +279,11 @@ fn clip_mesh_plane(mesh: &Mesh, axis: usize, offset: f64) -> Mesh {
             }
         }
         if count >= 3 {
-            let pairs = if count == 3 { &[(0, 1, 2)][..] } else { &[(0, 1, 2), (0, 2, 3)][..] };
+            let pairs = if count == 3 {
+                &[(0, 1, 2)][..]
+            } else {
+                &[(0, 1, 2), (0, 2, 3)][..]
+            };
             for &(i0, i1, i2) in pairs {
                 let v0 = poly[i0];
                 let v1 = poly[i1];
@@ -324,12 +333,12 @@ pub fn render_quad_png_with_options(
         *px = BG_COLOR;
     }
 
-    let exploded: Cow<'_, [(String, Mesh)]> =
-        if opts.view == ViewMode::Exploded && parts.len() >= 2 {
-            Cow::Owned(explode_parts(parts))
-        } else {
-            Cow::Borrowed(parts)
-        };
+    let exploded: Cow<'_, [(String, Mesh)]> = if opts.view == ViewMode::Exploded && parts.len() >= 2
+    {
+        Cow::Owned(explode_parts(parts))
+    } else {
+        Cow::Borrowed(parts)
+    };
 
     let clipped_storage: Vec<(String, Mesh)>;
     let render_parts: &[(String, Mesh)] = if let Some(cut) = opts.cut {
@@ -549,10 +558,9 @@ fn shade_pixel_layer(
         ]
     };
 
-    let n_dot_view =
-        (p.normal[0] * view_f[0] + p.normal[1] * view_f[1] + p.normal[2] * view_f[2])
-            .abs()
-            .max(0.15);
+    let n_dot_view = (p.normal[0] * view_f[0] + p.normal[1] * view_f[1] + p.normal[2] * view_f[2])
+        .abs()
+        .max(0.15);
     let depth_jump_thresh = base_depth_tol / n_dot_view;
     let mut is_silhouette = false;
     let mut is_crease = false;
@@ -569,9 +577,8 @@ fn shade_pixel_layer(
                 is_silhouette = true;
                 break;
             }
-            let ndot = p.normal[0] * q.normal[0]
-                + p.normal[1] * q.normal[1]
-                + p.normal[2] * q.normal[2];
+            let ndot =
+                p.normal[0] * q.normal[0] + p.normal[1] * q.normal[1] + p.normal[2] * q.normal[2];
             if ndot < CREASE_COS_THRESHOLD {
                 is_crease = true;
             }
@@ -597,9 +604,8 @@ fn shade_pixel_layer(
                 is_silhouette = true;
                 break;
             }
-            let ndot = p.normal[0] * q.normal[0]
-                + p.normal[1] * q.normal[1]
-                + p.normal[2] * q.normal[2];
+            let ndot =
+                p.normal[0] * q.normal[0] + p.normal[1] * q.normal[1] + p.normal[2] * q.normal[2];
             if ndot < CREASE_COS_THRESHOLD {
                 is_crease = true;
             }
@@ -858,16 +864,7 @@ fn render_pane(
             draw_rect_filled(pane_rgb, PANE_W, PANE_H, bx0, by - 3, 2, 9, LABEL_COLOR);
             draw_rect_filled(pane_rgb, PANE_W, PANE_H, bx1 - 1, by - 3, 2, 9, LABEL_COLOR);
             let lbl = format_scale_mm(bar_mm);
-            draw_text(
-                pane_rgb,
-                PANE_W,
-                PANE_H,
-                bx0,
-                by - 14,
-                &lbl,
-                LABEL_COLOR,
-                1,
-            );
+            draw_text(pane_rgb, PANE_W, PANE_H, bx0, by - 14, &lbl, LABEL_COLOR, 1);
         }
 
         // BBox dimensions readout in bottom-right of ISO pane
@@ -894,7 +891,16 @@ fn render_pane(
                     13,
                     [226, 232, 240],
                 );
-                draw_text(pane_rgb, PANE_W, PANE_H, bx, legend_y, &upper, LABEL_COLOR, 1);
+                draw_text(
+                    pane_rgb,
+                    PANE_W,
+                    PANE_H,
+                    bx,
+                    legend_y,
+                    &upper,
+                    LABEL_COLOR,
+                    1,
+                );
                 legend_y += 18;
             }
 
@@ -907,11 +913,12 @@ fn render_pane(
                 }
                 let lx = (PANE_W as i32 - (max_lbl_chars as i32 * 6) - 24).max(PANE_W as i32 / 2);
                 for (idx, (name, _)) in parts.iter().take(shown).enumerate() {
-                    let col = colors
-                        .get(idx)
-                        .copied()
-                        .unwrap_or_else(|| part_color(idx));
-                    let lbl: String = name.chars().take(14).collect::<String>().to_ascii_uppercase();
+                    let col = colors.get(idx).copied().unwrap_or_else(|| part_color(idx));
+                    let lbl: String = name
+                        .chars()
+                        .take(14)
+                        .collect::<String>()
+                        .to_ascii_uppercase();
                     draw_rect_filled(pane_rgb, PANE_W, PANE_H, lx, legend_y, 8, 8, col);
                     draw_text(
                         pane_rgb,
@@ -978,12 +985,7 @@ fn edge_fn(ax: f64, ay: f64, bx: f64, by: f64, px: f64, py: f64) -> f64 {
 }
 
 #[inline]
-fn write_gbuf_fragment(
-    gbuf: &mut [Pixel],
-    gbuf2: Option<&mut [Pixel]>,
-    idx: usize,
-    frag: Pixel,
-) {
+fn write_gbuf_fragment(gbuf: &mut [Pixel], gbuf2: Option<&mut [Pixel]>, idx: usize, frag: Pixel) {
     let cell0 = &mut gbuf[idx];
     if let Some(g2) = gbuf2 {
         if frag.depth < cell0.depth - 1e-5 {
@@ -1484,14 +1486,10 @@ mod tests {
 
     #[test]
     fn renders_bottom_exploded_xray_cut_and_custom_colors() {
-        let outer = build_mesh_from_f32_triangles(&make_box_triangles(
-            [0.0, 0.0, 0.0],
-            [20.0, 20.0, 20.0],
-        ));
-        let inner = build_mesh_from_f32_triangles(&make_box_triangles(
-            [6.0, 6.0, 6.0],
-            [14.0, 14.0, 14.0],
-        ));
+        let outer =
+            build_mesh_from_f32_triangles(&make_box_triangles([0.0, 0.0, 0.0], [20.0, 20.0, 20.0]));
+        let inner =
+            build_mesh_from_f32_triangles(&make_box_triangles([6.0, 6.0, 6.0], [14.0, 14.0, 14.0]));
         let parts = vec![
             ("outer".to_string(), outer.clone()),
             ("inner".to_string(), inner.clone()),

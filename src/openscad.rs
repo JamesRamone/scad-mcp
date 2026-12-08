@@ -505,10 +505,8 @@ pub fn compile_model_with_options(
                                                 });
                                             ParsedJobOut::Probe(has_geo)
                                         } else {
-                                            let mesh_res = inv
-                                                .stl_bytes
-                                                .take()
-                                                .map(|b| parse_binary_stl(&b));
+                                            let mesh_res =
+                                                inv.stl_bytes.take().map(|b| parse_binary_stl(&b));
                                             ParsedJobOut::Part(Box::new((inv, mesh_res)))
                                         }
                                     });
@@ -523,7 +521,8 @@ pub fn compile_model_with_options(
                             .collect()
                     });
 
-                    type PartSlotVal = Result<(SingleInvocation, Option<Result<Mesh, String>>), String>;
+                    type PartSlotVal =
+                        Result<(SingleInvocation, Option<Result<Mesh, String>>), String>;
                     let mut part_slots: Vec<Option<(String, PartSlotVal)>> =
                         vec![None; part_names.len()];
                     for batch in worker_batches {
@@ -648,32 +647,31 @@ fn read_stderr_capped<R: Read>(pipe: Option<R>, max_bytes: usize) -> Vec<u8> {
     let mut line_buf: Vec<u8> = Vec::new();
     let mut diag_saved = 0usize;
 
-    let flush_overflow_line =
-        |line: &[u8], out: &mut Vec<u8>, diag_saved: &mut usize| {
-            if *diag_saved >= MAX_OVERFLOW_DIAG_BYTES {
-                return;
-            }
-            let trimmed = line
-                .iter()
-                .position(|&b| !b.is_ascii_whitespace())
-                .map(|s| &line[s..])
-                .unwrap_or(&[]);
-            let keep = trimmed.starts_with(b"ERROR:")
-                || trimmed.starts_with(b"WARNING:")
-                || trimmed.starts_with(b"TRACE:")
-                || trimmed.starts_with(b"ECHO: \"SCAD_MCP_PART\"");
-            if keep {
-                let take = trimmed
-                    .len()
-                    .min(MAX_OVERFLOW_DIAG_BYTES.saturating_sub(*diag_saved));
-                if !out.is_empty() && !out.ends_with(b"\n") {
-                    out.push(b'\n');
-                }
-                out.extend_from_slice(&trimmed[..take]);
+    let flush_overflow_line = |line: &[u8], out: &mut Vec<u8>, diag_saved: &mut usize| {
+        if *diag_saved >= MAX_OVERFLOW_DIAG_BYTES {
+            return;
+        }
+        let trimmed = line
+            .iter()
+            .position(|&b| !b.is_ascii_whitespace())
+            .map(|s| &line[s..])
+            .unwrap_or(&[]);
+        let keep = trimmed.starts_with(b"ERROR:")
+            || trimmed.starts_with(b"WARNING:")
+            || trimmed.starts_with(b"TRACE:")
+            || trimmed.starts_with(b"ECHO: \"SCAD_MCP_PART\"");
+        if keep {
+            let take = trimmed
+                .len()
+                .min(MAX_OVERFLOW_DIAG_BYTES.saturating_sub(*diag_saved));
+            if !out.is_empty() && !out.ends_with(b"\n") {
                 out.push(b'\n');
-                *diag_saved += take + 1;
             }
-        };
+            out.extend_from_slice(&trimmed[..take]);
+            out.push(b'\n');
+            *diag_saved += take + 1;
+        }
+    };
 
     loop {
         match p.read(&mut chunk) {
@@ -1731,7 +1729,10 @@ part("pin") translate([30, 0, 0]) cylinder(d=4, h=10);
             &mut warnings,
             &mut traces,
         );
-        assert!(anim_used, "expected --animate fast path to succeed: warnings={warnings:?}");
+        assert!(
+            anim_used,
+            "expected --animate fast path to succeed: warnings={warnings:?}"
+        );
         assert!(!untagged_out);
         assert_eq!(parts_out.len(), 3);
         assert_eq!(parts_out[0].0, "base");
@@ -1767,7 +1768,11 @@ ERROR: Assertion '(x > 0)' failed
 ";
         let p_multi = parse_openscad_stderr(stderr_multi, Path::new("/tmp/t"), true);
         assert_eq!(p_multi.errors.len(), 1, "{:?}", p_multi.errors);
-        assert!(p_multi.errors[0].contains("Assertion"), "{:?}", p_multi.errors);
+        assert!(
+            p_multi.errors[0].contains("Assertion"),
+            "{:?}",
+            p_multi.errors
+        );
 
         // C2b: Overflow diagnostics after `max_bytes` of ECHO flood are still preserved
         let mut flood = vec![b'E'; 256];

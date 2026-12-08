@@ -8,3 +8,4 @@
 scripts/__pycache__/
 *.pyc
 .amp/
+evals/results/

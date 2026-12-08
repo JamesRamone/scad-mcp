@@ -231,7 +231,13 @@ impl CompiledResult {
     }
 
     fn is_cache_hit(&self) -> bool {
-        matches!(self, Self::Cached { cache_hit: true, .. })
+        matches!(
+            self,
+            Self::Cached {
+                cache_hit: true,
+                ..
+            }
+        )
     }
 }
 
@@ -239,10 +245,7 @@ fn strip_diag_prefix<'a>(msg: &'a str, prefix: &str) -> &'a str {
     msg.strip_prefix(prefix).map(str::trim_start).unwrap_or(msg)
 }
 
-fn format_render_badge(
-    eval_opts: &EvalOptions,
-    motion_badge: Option<&str>,
-) -> Option<String> {
+fn format_render_badge(eval_opts: &EvalOptions, motion_badge: Option<&str>) -> Option<String> {
     let mut tags = Vec::new();
     match eval_opts.view {
         ViewMode::Exploded => tags.push("EXPLODED".to_string()),
@@ -282,7 +285,11 @@ impl Engine {
         }
     }
 
-    fn get_or_compile(&self, input: &SourceInput, opts: &CompileOptions) -> Result<CompiledResult, String> {
+    fn get_or_compile(
+        &self,
+        input: &SourceInput,
+        opts: &CompileOptions,
+    ) -> Result<CompiledResult, String> {
         if let Ok(Some(h)) = compute_source_hash_with_options(input, opts) {
             if let Some(cached) = self.compile_cache.get(h) {
                 return Ok(CompiledResult::Cached {
@@ -385,8 +392,11 @@ impl Engine {
 
         let prebuilt_bvhs: Option<&[Bvh]> =
             if compiled.parts.len() >= 2 && !compiled.untagged_geometry {
-                cached_opt
-                    .map(|c| c.part_bvhs.get_or_init(|| Bvh::build_parallel(&compiled.parts)).as_slice())
+                cached_opt.map(|c| {
+                    c.part_bvhs
+                        .get_or_init(|| Bvh::build_parallel(&compiled.parts))
+                        .as_slice()
+                })
             } else {
                 None
             };
@@ -444,138 +454,138 @@ impl Engine {
         let mut hints: Vec<String> = Vec::new();
         let mut per_part_dfm_line: Option<String> = None;
 
-        let (dfm_line, pair_reports): (String, Vec<PartPairReport>) =
-            if compiled.parts.len() >= 2 && !compiled.untagged_geometry {
-                let compute_parts_static = |bvhs: &[Bvh]| {
-                    let pairs = analyze_all_part_pairs_with_bvhs(&compiled.parts, bvhs);
-                    let dfms: Vec<DfmMetrics> = compiled
-                        .parts
-                        .iter()
-                        .enumerate()
-                        .map(|(idx, (_, mesh))| compute_part_dfm(mesh, &bvhs[idx]))
-                        .collect();
-                    (dfms, pairs)
+        let (dfm_line, pair_reports): (String, Vec<PartPairReport>) = if compiled.parts.len() >= 2
+            && !compiled.untagged_geometry
+        {
+            let compute_parts_static = |bvhs: &[Bvh]| {
+                let pairs = analyze_all_part_pairs_with_bvhs(&compiled.parts, bvhs);
+                let dfms: Vec<DfmMetrics> = compiled
+                    .parts
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, (_, mesh))| compute_part_dfm(mesh, &bvhs[idx]))
+                    .collect();
+                (dfms, pairs)
+            };
+
+            let owned_static;
+            let (part_dfms, pair_reports_ref): (&[DfmMetrics], &[PartPairReport]) =
+                if let Some(c) = cached_opt {
+                    let bvhs = c
+                        .part_bvhs
+                        .get_or_init(|| Bvh::build_parallel(&compiled.parts));
+                    let (dfms, pairs) = c
+                        .static_dfm_parts
+                        .get_or_init(|| compute_parts_static(bvhs));
+                    (dfms.as_slice(), pairs.as_slice())
+                } else {
+                    let bvhs = Bvh::build_parallel(&compiled.parts);
+                    owned_static = compute_parts_static(&bvhs);
+                    (owned_static.0.as_slice(), owned_static.1.as_slice())
                 };
 
-                let owned_static;
-                let (part_dfms, pair_reports_ref): (&[DfmMetrics], &[PartPairReport]) =
-                    if let Some(c) = cached_opt {
-                        let bvhs = c
-                            .part_bvhs
-                            .get_or_init(|| Bvh::build_parallel(&compiled.parts));
-                        let (dfms, pairs) = c
-                            .static_dfm_parts
-                            .get_or_init(|| compute_parts_static(bvhs));
-                        (dfms.as_slice(), pairs.as_slice())
-                    } else {
-                        let bvhs = Bvh::build_parallel(&compiled.parts);
-                        owned_static = compute_parts_static(&bvhs);
-                        (owned_static.0.as_slice(), owned_static.1.as_slice())
-                    };
+            let mut total_bed = 0.0f64;
+            let mut total_oh = 0.0f64;
+            let mut total_area = 0.0f64;
+            let mut min_wall: Option<f64> = None;
+            let mut max_bridge = 0.0f64;
+            let mut part_summaries = Vec::new();
 
-                let mut total_bed = 0.0f64;
-                let mut total_oh = 0.0f64;
-                let mut total_area = 0.0f64;
-                let mut min_wall: Option<f64> = None;
-                let mut max_bridge = 0.0f64;
-                let mut part_summaries = Vec::new();
-
-                for (idx, ((name, mesh), d)) in
-                    compiled.parts.iter().zip(part_dfms.iter()).enumerate()
-                {
-                    let _ = idx;
-                    total_bed += d.bed_contact_area;
-                    total_oh += d.overhang_area;
-                    total_area += mesh.surface_area;
-                    if let Some(w) = d.min_wall {
-                        min_wall = Some(min_wall.map_or(w, |cur| cur.min(w)));
-                    }
-                    if d.max_bridge > max_bridge {
-                        max_bridge = d.max_bridge;
-                    }
-                    if let Some(ref h) = d.orientation_hint {
-                        hints.push(format!(
-                            "{name} prints with {:.1}% overhang {}",
-                            h.overhang_pct, h.label
-                        ));
-                    }
-                    if part_summaries.len() < 4 {
-                        let wall_tag = d
-                            .min_wall
-                            .map(|w| format!(", wall={w:.2}mm"))
-                            .unwrap_or_default();
-                        part_summaries.push(format!(
-                            "{name}(bed={:.1}, oh={:.1}%{wall_tag})",
-                            d.bed_contact_area, d.overhang_pct
-                        ));
-                    }
+            for (idx, ((name, mesh), d)) in compiled.parts.iter().zip(part_dfms.iter()).enumerate()
+            {
+                let _ = idx;
+                total_bed += d.bed_contact_area;
+                total_oh += d.overhang_area;
+                total_area += mesh.surface_area;
+                if let Some(w) = d.min_wall {
+                    min_wall = Some(min_wall.map_or(w, |cur| cur.min(w)));
                 }
-                if compiled.parts.len() > 4 {
-                    part_summaries.push(format!("(+{} more)", compiled.parts.len() - 4));
+                if d.max_bridge > max_bridge {
+                    max_bridge = d.max_bridge;
                 }
-                per_part_dfm_line = Some(format!("DFM/PART: {}", part_summaries.join(" | ")));
-
-                let total_pct = if total_area > 0.0 {
-                    100.0 * total_oh / total_area
-                } else {
-                    0.0
-                };
-                let z_min = asm.bbox.min[2];
-                let z_alert = if z_min.abs() > 0.05 {
-                    format!(" | z_min={z_min:.2}mm")
-                } else {
-                    String::new()
-                };
-                let wall_str = format_min_wall(min_wall, nozzle);
-                let bridge_str = if max_bridge > 0.05 {
-                    format!(" | max_bridge={max_bridge:.1} mm")
-                } else {
-                    String::new()
-                };
-                let line = format!(
-                    "DFM:    bed={total_bed:.1} mm² | overhang(>45°)={total_pct:.1}% ({total_oh:.1} mm²){z_alert}{wall_str}{bridge_str}"
-                );
-                (line, pair_reports_ref.to_vec())
-            } else {
-                let owned_dfm;
-                let d: &DfmMetrics = if let Some(c) = cached_opt {
-                    c.static_dfm_asm.get_or_init(|| {
-                        let bvh = c.asm_bvh.get_or_init(|| Bvh::build(asm));
-                        compute_part_dfm(asm, bvh)
-                    })
-                } else {
-                    let bvh = Bvh::build(asm);
-                    owned_dfm = compute_part_dfm(asm, &bvh);
-                    &owned_dfm
-                };
                 if let Some(ref h) = d.orientation_hint {
-                    let label = if compiled.parts.len() == 1 {
-                        compiled.parts[0].0.as_str()
-                    } else {
-                        "model"
-                    };
                     hints.push(format!(
-                        "{label} prints with {:.1}% overhang {}",
+                        "{name} prints with {:.1}% overhang {}",
                         h.overhang_pct, h.label
                     ));
                 }
-                let z_alert = if d.floating_alert {
-                    format!(" | z_min={:.2}mm", d.z_min)
+                if part_summaries.len() < 4 {
+                    let wall_tag = d
+                        .min_wall
+                        .map(|w| format!(", wall={w:.2}mm"))
+                        .unwrap_or_default();
+                    part_summaries.push(format!(
+                        "{name}(bed={:.1}, oh={:.1}%{wall_tag})",
+                        d.bed_contact_area, d.overhang_pct
+                    ));
+                }
+            }
+            if compiled.parts.len() > 4 {
+                part_summaries.push(format!("(+{} more)", compiled.parts.len() - 4));
+            }
+            per_part_dfm_line = Some(format!("DFM/PART: {}", part_summaries.join(" | ")));
+
+            let total_pct = if total_area > 0.0 {
+                100.0 * total_oh / total_area
+            } else {
+                0.0
+            };
+            let z_min = asm.bbox.min[2];
+            let z_alert = if z_min.abs() > 0.05 {
+                format!(" | z_min={z_min:.2}mm")
+            } else {
+                String::new()
+            };
+            let wall_str = format_min_wall(min_wall, nozzle);
+            let bridge_str = if max_bridge > 0.05 {
+                format!(" | max_bridge={max_bridge:.1} mm")
+            } else {
+                String::new()
+            };
+            let line = format!(
+                    "DFM:    bed={total_bed:.1} mm² | overhang(>45°)={total_pct:.1}% ({total_oh:.1} mm²){z_alert}{wall_str}{bridge_str}"
+                );
+            (line, pair_reports_ref.to_vec())
+        } else {
+            let owned_dfm;
+            let d: &DfmMetrics = if let Some(c) = cached_opt {
+                c.static_dfm_asm.get_or_init(|| {
+                    let bvh = c.asm_bvh.get_or_init(|| Bvh::build(asm));
+                    compute_part_dfm(asm, bvh)
+                })
+            } else {
+                let bvh = Bvh::build(asm);
+                owned_dfm = compute_part_dfm(asm, &bvh);
+                &owned_dfm
+            };
+            if let Some(ref h) = d.orientation_hint {
+                let label = if compiled.parts.len() == 1 {
+                    compiled.parts[0].0.as_str()
                 } else {
-                    String::new()
+                    "model"
                 };
-                let wall_str = format_min_wall(d.min_wall, nozzle);
-                let bridge_str = if d.max_bridge > 0.05 {
-                    format!(" | max_bridge={:.1} mm", d.max_bridge)
-                } else {
-                    String::new()
-                };
-                let line = format!(
+                hints.push(format!(
+                    "{label} prints with {:.1}% overhang {}",
+                    h.overhang_pct, h.label
+                ));
+            }
+            let z_alert = if d.floating_alert {
+                format!(" | z_min={:.2}mm", d.z_min)
+            } else {
+                String::new()
+            };
+            let wall_str = format_min_wall(d.min_wall, nozzle);
+            let bridge_str = if d.max_bridge > 0.05 {
+                format!(" | max_bridge={:.1} mm", d.max_bridge)
+            } else {
+                String::new()
+            };
+            let line = format!(
                     "DFM:    bed={:.1} mm² | overhang(>45°)={:.1}% ({:.1} mm²){z_alert}{wall_str}{bridge_str}",
                     d.bed_contact_area, d.overhang_pct, d.overhang_area
                 );
-                (line, Vec::new())
-            };
+            (line, Vec::new())
+        };
 
         let png = if render {
             let parts_for_render = render_parts_owned.as_deref().unwrap_or(&compiled.parts);
@@ -711,13 +721,7 @@ impl Engine {
         offset: f64,
         render_png: bool,
     ) -> SectionOutcome {
-        self.section_with_options(
-            input,
-            &CompileOptions::default(),
-            axis,
-            offset,
-            render_png,
-        )
+        self.section_with_options(input, &CompileOptions::default(), axis, offset, render_png)
     }
 
     pub fn section_with_options(
@@ -1419,7 +1423,10 @@ fn req_nonempty_str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, Strin
     Ok(s)
 }
 
-fn parse_vec3_opt(obj: &serde_json::Map<String, Value>, key: &str) -> Result<Option<[f64; 3]>, String> {
+fn parse_vec3_opt(
+    obj: &serde_json::Map<String, Value>,
+    key: &str,
+) -> Result<Option<[f64; 3]>, String> {
     let Some(val) = obj.get(key) else {
         return Ok(None);
     };
@@ -1487,7 +1494,11 @@ fn parse_eval_options(args: &Value) -> Result<EvalOptions, String> {
             "x" => 0,
             "y" => 1,
             "z" => 2,
-            other => return Err(format!("Invalid cut.axis '{other}': expected 'x', 'y', or 'z'")),
+            other => {
+                return Err(format!(
+                    "Invalid cut.axis '{other}': expected 'x', 'y', or 'z'"
+                ))
+            }
         };
         let offset = obj
             .get("offset")
@@ -1503,7 +1514,11 @@ fn parse_eval_options(args: &Value) -> Result<EvalOptions, String> {
         let obj = v
             .as_object()
             .ok_or_else(|| "Parameter 'move' must be an object".to_string())?;
-        validate_allowed_keys(obj, &["part", "translate", "rotate", "origin", "steps"], "move")?;
+        validate_allowed_keys(
+            obj,
+            &["part", "translate", "rotate", "origin", "steps"],
+            "move",
+        )?;
         let part = obj
             .get("part")
             .and_then(Value::as_str)
@@ -1516,9 +1531,9 @@ fn parse_eval_options(args: &Value) -> Result<EvalOptions, String> {
         let steps = match obj.get("steps") {
             None => 1usize,
             Some(sv) => {
-                let n = sv
-                    .as_u64()
-                    .ok_or_else(|| "Parameter 'move.steps' must be an integer 1..=32".to_string())?;
+                let n = sv.as_u64().ok_or_else(|| {
+                    "Parameter 'move.steps' must be an integer 1..=32".to_string()
+                })?;
                 if !(1..=32).contains(&n) {
                     return Err("Parameter 'move.steps' must be in 1..=32".to_string());
                 }
@@ -1602,8 +1617,7 @@ fn handle_tool_call(engine: &mut Engine, params: &Value) -> Value {
                 Ok(b) => b,
                 Err(e) => return tool_error(&e),
             };
-            let outcome =
-                engine.eval_with_all_options(&input, &opts, &eval_opts, strict, render);
+            let outcome = engine.eval_with_all_options(&input, &opts, &eval_opts, strict, render);
             let mut content = vec![json!({ "type": "text", "text": outcome.text })];
             if let Some(png_bytes) = outcome.png {
                 content.push(json!({

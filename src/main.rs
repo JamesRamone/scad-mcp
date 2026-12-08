@@ -131,7 +131,9 @@ fn try_parse_compile_flag(
     if arg == "-D" {
         *idx += 1;
         let Some(raw) = args.get(*idx) else {
-            return Some(Err("Flag '-D' requires a <key>=<value> argument".to_string()));
+            return Some(Err(
+                "Flag '-D' requires a <key>=<value> argument".to_string()
+            ));
         };
         return Some(parse_cli_define(raw).map(|(k, v)| {
             opts.params.insert(k, v);
@@ -1498,7 +1500,11 @@ part("inlay") {
 }
 "#;
         let a1_eval = engine.eval(&SourceInput::Code(flush_scad.to_string()), true, false);
-        assert!(a1_eval.ok, "A1 flush-contact eval should pass:\n{}", a1_eval.text);
+        assert!(
+            a1_eval.ok,
+            "A1 flush-contact eval should pass:\n{}",
+            a1_eval.text
+        );
         assert!(a1_eval.text.contains("WT=ok NM=0"), "{}", a1_eval.text);
         assert!(a1_eval.text.contains("vol=2000.0 mm³"), "{}", a1_eval.text);
         assert!(
@@ -1526,13 +1532,19 @@ part("inlay") {
             ExportFormat::Stl,
             true,
         );
-        assert!(!a1_stl_exp.ok, "STL export should reject non-manifold union");
+        assert!(
+            !a1_stl_exp.ok,
+            "STL export should reject non-manifold union"
+        );
 
         // A2: `scad-mcp sync` rejects missing path
         assert_ne!(
             run_cli(&[
                 "sync".to_string(),
-                tmp.path().join("does_not_exist.scad").to_string_lossy().into_owned()
+                tmp.path()
+                    .join("does_not_exist.scad")
+                    .to_string_lossy()
+                    .into_owned()
             ]),
             0
         );
@@ -1637,12 +1649,10 @@ part("lid") {
         });
         let r_bad = mcp::handle_jsonrpc_line(&mut engine, &bad_part.to_string()).unwrap();
         assert_eq!(r_bad["result"]["isError"], true);
-        assert!(
-            r_bad["result"]["content"][0]["text"]
-                .as_str()
-                .unwrap()
-                .contains("nonexistent")
-        );
+        assert!(r_bad["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("nonexistent"));
 
         // CLI -D and --part on export
         let cli_3mf = tmp.path().join("cli_lid.3mf");
@@ -1714,7 +1724,9 @@ part("keycap") translate([4, 4, 10]) cube([12, 12, 6]);
         assert_eq!(r_hit["result"]["isError"], false);
         let t_hit = r_hit["result"]["content"][0]["text"].as_str().unwrap();
         assert!(
-            t_hit.contains("MOTION: keycap translate=[0,0,-4] (4 steps) -> collision=1 vs recess at step 3/4"),
+            t_hit.contains(
+                "MOTION: keycap translate=[0,0,-4] (4 steps) -> collision=1 vs recess at step 3/4"
+            ),
             "unexpected motion collision text:\n{t_hit}"
         );
 
@@ -1763,7 +1775,11 @@ translate([4, 0, 8]) cube([12, 20, 2]);
 "#;
         let r_bridge = engine.eval(&SourceInput::Code(bridge_code.to_string()), true, false);
         assert!(r_bridge.ok, "{}", r_bridge.text);
-        assert!(r_bridge.text.contains("max_bridge=12.0 mm"), "{}", r_bridge.text);
+        assert!(
+            r_bridge.text.contains("max_bridge=12.0 mm"),
+            "{}",
+            r_bridge.text
+        );
 
         let cap_code = r#"
 part("keycap") {
@@ -1774,7 +1790,9 @@ part("keycap") {
         let r_cap = engine.eval(&SourceInput::Code(cap_code.to_string()), true, false);
         assert!(r_cap.ok, "{}", r_cap.text);
         assert!(
-            r_cap.text.contains("HINT:   keycap prints with 0.0% overhang flipped 180° (+Z down)"),
+            r_cap
+                .text
+                .contains("HINT:   keycap prints with 0.0% overhang flipped 180° (+Z down)"),
             "{}",
             r_cap.text
         );
@@ -1828,7 +1846,11 @@ polyhedron(
 );
 "#;
         let r1 = engine.eval(&SourceInput::Code(ce1.to_string()), true, false);
-        assert!(!r1.ok, "C1 inverted exterior in concave bay must fail:\n{}", r1.text);
+        assert!(
+            !r1.ok,
+            "C1 inverted exterior in concave bay must fail:\n{}",
+            r1.text
+        );
         assert!(r1.text.contains("Inverted"), "{}", r1.text);
 
         // C2a: Multi-line echo containing `\nERROR:` must not forge a build error
@@ -1847,8 +1869,16 @@ for (i = [0 : 45000]) echo(s, i);
 assert(false, "MUST_NOT_BE_TRUNCATED");
 "#;
         let r2b = engine.eval(&SourceInput::Code(ce2b.to_string()), true, false);
-        assert!(!r2b.ok, "C2b trailing assert after >4MiB echo must fail:\n{}", r2b.text);
-        assert!(r2b.text.contains("MUST_NOT_BE_TRUNCATED") || r2b.text.contains("Assertion"), "{}", r2b.text);
+        assert!(
+            !r2b.ok,
+            "C2b trailing assert after >4MiB echo must fail:\n{}",
+            r2b.text
+        );
+        assert!(
+            r2b.text.contains("MUST_NOT_BE_TRUNCATED") || r2b.text.contains("Assertion"),
+            "{}",
+            r2b.text
+        );
 
         // C3: Included file using `$t` must not shift parts under `--animate`
         let inc_t = tmp.path().join("anim_helper.scad");
@@ -1866,7 +1896,8 @@ assert(false, "MUST_NOT_BE_TRUNCATED");
         let r3 = engine.eval(&SourceInput::File(main_t), true, false);
         assert!(r3.ok, "C3 failed:\n{}", r3.text);
         assert!(
-            r3.text.contains("a <-> b: clearance=15.00 mm (collision=0)"),
+            r3.text
+                .contains("a <-> b: clearance=15.00 mm (collision=0)"),
             "C3 expected clearance=15.00 mm at $t=0:\n{}",
             r3.text
         );
@@ -1881,7 +1912,8 @@ assert(false, "MUST_NOT_BE_TRUNCATED");
         let r4b = engine.eval(&SourceInput::Code(ce4b.to_string()), true, false);
         assert!(r4b.ok, "C4b special part names must pass:\n{}", r4b.text);
         assert!(
-            r4b.text.contains("a\"b <-> c\\d: clearance=15.00 mm (collision=0)"),
+            r4b.text
+                .contains("a\"b <-> c\\d: clearance=15.00 mm (collision=0)"),
             "C4b unexpected output:\n{}",
             r4b.text
         );
@@ -1893,7 +1925,11 @@ assert(false, "MUST_NOT_BE_TRUNCATED");
             parts: vec!["a".to_string(), "b".to_string()],
         };
         let r5 = engine.eval_with_options(&SourceInput::Code(ce5.to_string()), &opts5, true, false);
-        assert!(!r5.ok, "C5 parts filter must catch untagged geometry:\n{}", r5.text);
+        assert!(
+            !r5.ok,
+            "C5 parts filter must catch untagged geometry:\n{}",
+            r5.text
+        );
         assert!(r5.text.to_lowercase().contains("untagged"), "{}", r5.text);
 
         // C8: Included `$fa`/`$fs` must not be overridden by injected `$fn = 48;`

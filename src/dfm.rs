@@ -38,8 +38,7 @@ pub struct DfmMetrics {
 
 #[inline]
 fn is_bed_contact_tri(tri: &Triangle, z_min: f64) -> bool {
-    tri.normal[2] < BED_NZ_THRESHOLD
-        && tri.v.iter().all(|v| (v[2] - z_min).abs() < BED_Z_TOL)
+    tri.normal[2] < BED_NZ_THRESHOLD && tri.v.iter().all(|v| (v[2] - z_min).abs() < BED_Z_TOL)
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -221,7 +220,8 @@ fn compute_min_wall(mesh: &Mesh, bvh: &Bvh) -> Option<f64> {
                                         Err(next) => cur = next,
                                     }
                                 }
-                                local_best = f64::from_bits(best_bits.load(AtomicOrdering::Relaxed));
+                                local_best =
+                                    f64::from_bits(best_bits.load(AtomicOrdering::Relaxed));
                             }
                         }
                     }
@@ -351,10 +351,18 @@ fn compute_max_bridge(mesh: &Mesh, z_min: f64) -> f64 {
         for p in pts_map.values() {
             let u = p[0] * ct + p[1] * st;
             let v = -p[0] * st + p[1] * ct;
-            if u < min_u { min_u = u; }
-            if u > max_u { max_u = u; }
-            if v < min_v { min_v = v; }
-            if v > max_v { max_v = v; }
+            if u < min_u {
+                min_u = u;
+            }
+            if u > max_u {
+                max_u = u;
+            }
+            if v < min_v {
+                min_v = v;
+            }
+            if v > max_v {
+                max_v = v;
+            }
         }
         let span_u = max_u - min_u;
         let span_v = max_v - min_v;
@@ -391,7 +399,11 @@ fn compute_max_bridge(mesh: &Mesh, z_min: f64) -> f64 {
                     edge_counts
                         .entry(key)
                         .and_modify(|entry| entry.0 += 1)
-                        .or_insert((1, [tri.v[i0][0], tri.v[i0][1]], [tri.v[i1][0], tri.v[i1][1]]));
+                        .or_insert((
+                            1,
+                            [tri.v[i0][0], tri.v[i0][1]],
+                            [tri.v[i1][0], tri.v[i1][1]],
+                        ));
                 }
             }
             let mut boundary_edges: Vec<([f64; 2], [f64; 2])> = Vec::new();
@@ -553,7 +565,8 @@ fn compute_orientation_hint(mesh: &Mesh, cur_oh_area: f64) -> Option<Orientation
                 None => true,
                 Some(b) => {
                     oh_area < b.overhang_area - 1e-3
-                        || ((oh_area - b.overhang_area).abs() <= 1e-3 && bed_area > b.bed_contact_area)
+                        || ((oh_area - b.overhang_area).abs() <= 1e-3
+                            && bed_area > b.bed_contact_area)
                 }
             };
             if replace {
@@ -696,10 +709,12 @@ impl Bvh {
         }
         slots
             .into_iter()
-            .map(|s| s.unwrap_or_else(|| Bvh {
-                nodes: Vec::new(),
-                indices: Vec::new(),
-            }))
+            .map(|s| {
+                s.unwrap_or_else(|| Bvh {
+                    nodes: Vec::new(),
+                    indices: Vec::new(),
+                })
+            })
             .collect()
     }
 
@@ -761,14 +776,15 @@ impl Bvh {
             let dr = self.nodes[r as usize].bbox.distance_sq_to_point(p);
             let hit_l = dl <= tol_sq;
             let hit_r = dr <= tol_sq;
-            let push_node = |idx: u32, stack: &mut [u32; 64], sp: &mut usize, overflow: &mut Vec<u32>| {
-                if *sp < 64 {
-                    stack[*sp] = idx;
-                    *sp += 1;
-                } else {
-                    overflow.push(idx);
-                }
-            };
+            let push_node =
+                |idx: u32, stack: &mut [u32; 64], sp: &mut usize, overflow: &mut Vec<u32>| {
+                    if *sp < 64 {
+                        stack[*sp] = idx;
+                        *sp += 1;
+                    } else {
+                        overflow.push(idx);
+                    }
+                };
             match (hit_l, hit_r) {
                 (true, true) => {
                     if dl <= dr {
@@ -799,9 +815,21 @@ impl Bvh {
             return None;
         }
         let inv_dir = [
-            if dir[0].abs() > 1e-12 { 1.0 / dir[0] } else { f64::INFINITY },
-            if dir[1].abs() > 1e-12 { 1.0 / dir[1] } else { f64::INFINITY },
-            if dir[2].abs() > 1e-12 { 1.0 / dir[2] } else { f64::INFINITY },
+            if dir[0].abs() > 1e-12 {
+                1.0 / dir[0]
+            } else {
+                f64::INFINITY
+            },
+            if dir[1].abs() > 1e-12 {
+                1.0 / dir[1]
+            } else {
+                f64::INFINITY
+            },
+            if dir[2].abs() > 1e-12 {
+                1.0 / dir[2]
+            } else {
+                f64::INFINITY
+            },
         ];
         let mut best_t = max_t;
         let root_enter = ray_bbox_enter(origin, dir, inv_dir, &self.nodes[0].bbox)?;
@@ -853,15 +881,17 @@ impl Bvh {
             let rt = ray_bbox_enter(origin, dir, inv_dir, &self.nodes[right as usize].bbox)
                 .filter(|&t| t < best_t);
 
-            let push_entry =
-                |item: (u32, f64), stack: &mut [(u32, f64); 64], sp: &mut usize, overflow: &mut Vec<(u32, f64)>| {
-                    if *sp < 64 {
-                        stack[*sp] = item;
-                        *sp += 1;
-                    } else {
-                        overflow.push(item);
-                    }
-                };
+            let push_entry = |item: (u32, f64),
+                              stack: &mut [(u32, f64); 64],
+                              sp: &mut usize,
+                              overflow: &mut Vec<(u32, f64)>| {
+                if *sp < 64 {
+                    stack[*sp] = item;
+                    *sp += 1;
+                } else {
+                    overflow.push(item);
+                }
+            };
             match (lt, rt) {
                 (Some(l), Some(r)) => {
                     if l <= r {
@@ -1325,27 +1355,27 @@ impl RigidTransform {
                 is_pure_translate: true,
             };
         }
-        let (sx, cx) = if rx.abs() > 1e-12 { rx.sin_cos() } else { (0.0, 1.0) };
-        let (sy, cy) = if ry.abs() > 1e-12 { ry.sin_cos() } else { (0.0, 1.0) };
-        let (sz, cz) = if rz.abs() > 1e-12 { rz.sin_cos() } else { (0.0, 1.0) };
+        let (sx, cx) = if rx.abs() > 1e-12 {
+            rx.sin_cos()
+        } else {
+            (0.0, 1.0)
+        };
+        let (sy, cy) = if ry.abs() > 1e-12 {
+            ry.sin_cos()
+        } else {
+            (0.0, 1.0)
+        };
+        let (sz, cz) = if rz.abs() > 1e-12 {
+            rz.sin_cos()
+        } else {
+            (0.0, 1.0)
+        };
 
         // Combined R = Rz * Ry * Rx
         let rot = [
-            [
-                cz * cy,
-                cz * sy * sx - sz * cx,
-                cz * sy * cx + sz * sx,
-            ],
-            [
-                sz * cy,
-                sz * sy * sx + cz * cx,
-                sz * sy * cx - cz * sx,
-            ],
-            [
-                -sy,
-                cy * sx,
-                cy * cx,
-            ],
+            [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
+            [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
+            [-sy, cy * sx, cy * cx],
         ];
         Self {
             rot,
@@ -1380,7 +1410,11 @@ pub fn transform_mesh(mesh: &Mesh, translate: Vec3, rotate_deg: Vec3, origin: Ve
         } else {
             BBox::empty()
         };
-        let t32 = [translate[0] as f32, translate[1] as f32, translate[2] as f32];
+        let t32 = [
+            translate[0] as f32,
+            translate[1] as f32,
+            translate[2] as f32,
+        ];
         let vertices: Vec<[f32; 3]> = mesh
             .vertices
             .iter()
@@ -1491,7 +1525,10 @@ pub fn analyze_motion_sweep_with_bvhs(
         .ok_or_else(|| {
             let avail: Vec<&str> = parts.iter().map(|(n, _)| n.as_str()).collect();
             if avail.is_empty() {
-                format!("move part '{}' not found (model has no tagged part()s)", spec.part)
+                format!(
+                    "move part '{}' not found (model has no tagged part()s)",
+                    spec.part
+                )
             } else {
                 format!(
                     "move part '{}' not found in compiled parts [{}]",
@@ -2676,14 +2713,10 @@ mod tests {
             [2.0, 2.0, 10.0],
             [12.0, 12.0, 18.0],
         ));
-        let floor_deep = build_mesh_from_f32_triangles(&make_box_triangles(
-            [0.0, 0.0, 0.0],
-            [14.0, 14.0, 5.5],
-        ));
-        let floor_shallow = build_mesh_from_f32_triangles(&make_box_triangles(
-            [0.0, 0.0, 0.0],
-            [14.0, 14.0, 7.5],
-        ));
+        let floor_deep =
+            build_mesh_from_f32_triangles(&make_box_triangles([0.0, 0.0, 0.0], [14.0, 14.0, 5.5]));
+        let floor_shallow =
+            build_mesh_from_f32_triangles(&make_box_triangles([0.0, 0.0, 0.0], [14.0, 14.0, 7.5]));
 
         let spec = MoveSpec {
             part: "keycap".to_string(),
@@ -2695,7 +2728,10 @@ mod tests {
 
         // 1. Deep recess: clears with 0.50 mm at step 4/4
         let rep_clear = analyze_motion_sweep(
-            &[("keycap".into(), keycap.clone()), ("recess".into(), floor_deep)],
+            &[
+                ("keycap".into(), keycap.clone()),
+                ("recess".into(), floor_deep),
+            ],
             &spec,
         )
         .expect("sweep clear");
@@ -2706,13 +2742,18 @@ mod tests {
 
         // 2. Shallow recess (z_max=7.5): at step 3/4, keycap z_min=10 - 3 = 7.0 < 7.5 -> collision at step 3/4
         let rep_hit = analyze_motion_sweep(
-            &[("keycap".into(), keycap.clone()), ("recess".into(), floor_shallow)],
+            &[
+                ("keycap".into(), keycap.clone()),
+                ("recess".into(), floor_shallow),
+            ],
             &spec,
         )
         .expect("sweep hit");
         assert!(rep_hit.collision);
         assert_eq!(rep_hit.worst_step, 3);
-        assert!(rep_hit.format_summary().contains("collision=1 vs recess at step 3/4"));
+        assert!(rep_hit
+            .format_summary()
+            .contains("collision=1 vs recess at step 3/4"));
 
         // 3. Missing part returns error
         let missing = MoveSpec {
@@ -2725,18 +2766,14 @@ mod tests {
     #[test]
     fn dfm_min_wall_max_bridge_and_orientation_hint() {
         // 1. Thin wall (0.5 mm plate) vs 1.0 mm plate
-        let wall_1mm = build_mesh_from_f32_triangles(&make_box_triangles(
-            [0.0, 0.0, 0.0],
-            [20.0, 20.0, 1.0],
-        ));
+        let wall_1mm =
+            build_mesh_from_f32_triangles(&make_box_triangles([0.0, 0.0, 0.0], [20.0, 20.0, 1.0]));
         let bvh_1 = Bvh::build(&wall_1mm);
         let d1 = compute_part_dfm(&wall_1mm, &bvh_1);
         assert!((d1.min_wall.unwrap() - 1.0).abs() < 1e-3);
 
-        let wall_05mm = build_mesh_from_f32_triangles(&make_box_triangles(
-            [0.0, 0.0, 0.0],
-            [20.0, 20.0, 0.5],
-        ));
+        let wall_05mm =
+            build_mesh_from_f32_triangles(&make_box_triangles([0.0, 0.0, 0.0], [20.0, 20.0, 0.5]));
         let bvh_05 = Bvh::build(&wall_05mm);
         let d05 = compute_part_dfm(&wall_05mm, &bvh_05);
         assert!((d05.min_wall.unwrap() - 0.5).abs() < 1e-3);
@@ -2820,11 +2857,17 @@ mod tests {
         // share an identical 0.0005^3 mm overlapping sub-feature at [10,10,10].
         let mut tris_a = make_box_triangles([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]);
         tris_a.extend(make_box_triangles([18.0, 18.0, 18.0], [20.0, 20.0, 20.0]));
-        tris_a.extend(make_box_triangles([10.0, 10.0, 10.0], [10.0005, 10.0005, 10.0005]));
+        tris_a.extend(make_box_triangles(
+            [10.0, 10.0, 10.0],
+            [10.0005, 10.0005, 10.0005],
+        ));
 
         let mut tris_b = make_box_triangles([0.0, 18.0, 0.0], [2.0, 20.0, 2.0]);
         tris_b.extend(make_box_triangles([18.0, 0.0, 18.0], [20.0, 2.0, 20.0]));
-        tris_b.extend(make_box_triangles([10.0, 10.0, 10.0], [10.0005, 10.0005, 10.0005]));
+        tris_b.extend(make_box_triangles(
+            [10.0, 10.0, 10.0],
+            [10.0005, 10.0005, 10.0005],
+        ));
 
         let a = build_mesh_from_f32_triangles(&tris_a);
         let b = build_mesh_from_f32_triangles(&tris_b);

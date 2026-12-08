@@ -1309,10 +1309,8 @@ mod tests {
         assert_eq!(pancake_mesh.topology.inverted_components, 1);
 
         // C7: Valid micro-scale cube (5e-7 mm) retains non-zero area and unit normals
-        let micro = build_mesh_from_f32_triangles(&make_box_triangles(
-            [0.0, 0.0, 0.0],
-            [5e-7, 5e-7, 5e-7],
-        ));
+        let micro =
+            build_mesh_from_f32_triangles(&make_box_triangles([0.0, 0.0, 0.0], [5e-7, 5e-7, 5e-7]));
         assert!(micro.topology.watertight);
         assert!(!micro.has_zero_area);
         assert!(micro.surface_area > 0.0);

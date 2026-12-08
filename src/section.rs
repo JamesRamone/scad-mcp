@@ -157,8 +157,8 @@ impl SectionResult {
                 max[1] - min[1]
             ));
         }
-        let multi_part = self.parts.len() > 1
-            || self.parts.first().map(|p| p.name.as_str()) != Some("model");
+        let multi_part =
+            self.parts.len() > 1 || self.parts.first().map(|p| p.name.as_str()) != Some("model");
         if let Some(loops_line) = format_loop_summaries(&self.parts, multi_part) {
             lines.push(loops_line);
         }
@@ -271,17 +271,15 @@ fn format_loop_summaries(parts: &[PartSlice], multi_part: bool) -> Option<String
 
     // Outers first then holes; within each group, largest area first, then (u, v) order.
     infos.sort_by(|a, b| {
-        a.is_hole
-            .cmp(&b.is_hole)
-            .then_with(|| {
-                let area_diff = (a.abs_area - b.abs_area).abs();
-                let area_scale = a.abs_area.max(b.abs_area).max(1.0);
-                if area_diff / area_scale > 0.02 {
-                    b.abs_area.total_cmp(&a.abs_area)
-                } else {
-                    a.cu.total_cmp(&b.cu).then_with(|| a.cv.total_cmp(&b.cv))
-                }
-            })
+        a.is_hole.cmp(&b.is_hole).then_with(|| {
+            let area_diff = (a.abs_area - b.abs_area).abs();
+            let area_scale = a.abs_area.max(b.abs_area).max(1.0);
+            if area_diff / area_scale > 0.02 {
+                b.abs_area.total_cmp(&a.abs_area)
+            } else {
+                a.cu.total_cmp(&b.cu).then_with(|| a.cv.total_cmp(&b.cv))
+            }
+        })
     });
 
     let total = infos.len();

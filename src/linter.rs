@@ -141,7 +141,9 @@ pub fn json_to_openscad_literal(val: &Value) -> Result<String, String> {
                     '\r' => out.push_str("\\r"),
                     '\t' => out.push_str("\\t"),
                     c if c.is_control() => {
-                        return Err("Parameter string contains unsupported control character".to_string());
+                        return Err(
+                            "Parameter string contains unsupported control character".to_string()
+                        );
                     }
                     c => out.push(c),
                 }
@@ -693,7 +695,9 @@ fn is_var_used(clean: &str, name: &str) -> bool {
             if p_open < n && bytes[p_open] == b'(' {
                 let p_close = find_matching_delim(bytes, p_open, b'(', b')');
                 let param_slice = &bytes[p_open + 1..p_close];
-                if let Some((bind_off, rhs_range)) = find_binding_in_list(param_slice, target, false) {
+                if let Some((bind_off, rhs_range)) =
+                    find_binding_in_list(param_slice, target, false)
+                {
                     if local_var_depths.is_empty() {
                         let prefix = std::str::from_utf8(&param_slice[..bind_off]).unwrap_or("");
                         if is_var_used(prefix, name) {
@@ -720,7 +724,8 @@ fn is_var_used(clean: &str, name: &str) -> bool {
             if p_open < n && bytes[p_open] == b'(' {
                 let p_close = find_matching_delim(bytes, p_open, b'(', b')');
                 let bind_slice = &bytes[p_open + 1..p_close];
-                if let Some((bind_off, rhs_range)) = find_binding_in_list(bind_slice, target, true) {
+                if let Some((bind_off, rhs_range)) = find_binding_in_list(bind_slice, target, true)
+                {
                     if local_var_depths.is_empty() {
                         let prefix = std::str::from_utf8(&bind_slice[..bind_off]).unwrap_or("");
                         if is_var_used(prefix, name) {
@@ -1326,8 +1331,7 @@ pub fn prepare_driver_with_options(
     // Scan and hash model key + source contents + local dependencies + compile options
     // in a single pass so included `$fn`/`$fa`/`$fs` settings and transitive `$t` usage
     // are both respected before generating `driver.scad`.
-    let dep_scan =
-        scan_and_hash_model_source(&model_key, &user_source, base_dir.as_deref(), opts);
+    let dep_scan = scan_and_hash_model_source(&model_key, &user_source, base_dir.as_deref(), opts);
 
     let clean_blank = cached_clean_blank.unwrap_or_else(|| strip_comments(&user_source, true));
     let fn_defaulted = !has_resolution_setting_in_clean(&clean_blank)
