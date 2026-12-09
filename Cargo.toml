@@ -5,8 +5,10 @@ edition = "2021"
 description = "Single-binary Rust MCP server and CLI for AI-driven OpenSCAD + Manifold modeling"
 license = "MIT"
 readme = "README.md"
+repository = "https://github.com/JamesRamone/scad-mcp"
 keywords = ["openscad", "mcp", "cad", "3d-printing", "manifold"]
 categories = ["command-line-utilities", "development-tools", "graphics"]
+exclude = ["assets/", "evals/", ".github/"]
 
 [dependencies]
 png = "0.17"

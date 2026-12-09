@@ -1,0 +1,56 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in scad-mcp
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected to happen.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps / `.scad` snippet to reproduce
+      description: Minimal `.scad` code, CLI invocation, or MCP tool call that reproduces the issue.
+      render: openscad
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating System
+      placeholder: e.g. Linux x86_64 (Fedora 41), macOS 15 arm64, Windows 11
+    validations:
+      required: true
+
+  - type: input
+    id: openscad_version
+    attributes:
+      label: OpenSCAD version
+      description: Output of `openscad --version` (and whether Manifold or BOSL2 is enabled, if relevant).
+      placeholder: e.g. OpenSCAD version 2024.11 (Manifold)
+    validations:
+      required: true
+
+  - type: input
+    id: scad_mcp_version
+    attributes:
+      label: scad-mcp version
+      placeholder: e.g. v0.1.0 or commit SHA
+    validations:
+      required: true
+
+  - type: input
+    id: mcp_client
+    attributes:
+      label: MCP client
+      placeholder: e.g. Claude Desktop, Claude Code, Cursor, VS Code, CLI
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / error output
+      render: shell
